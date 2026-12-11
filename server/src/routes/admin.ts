@@ -2,6 +2,7 @@ import { Router, Response, Request } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import {
   DEFAULT_CURRENCY,
+  FormChannelRecord,
   ORDER_STATUS,
   OrderRecord,
   WebhookDeviceRecord
@@ -23,6 +24,8 @@ export function adminRouter(store: JsonStore, adminToken: string): Router {
         events: s.events.length,
         payments: s.payments.length,
         orders: s.orders.length,
+        formChannels: s.formChannels.length,
+        formSubmissions: s.formSubmissions.length,
         audit: s.audit.length
       }
     });
@@ -130,6 +133,106 @@ export function adminRouter(store: JsonStore, adminToken: string): Router {
 
   router.get('/audit', (_req, res: Response) => {
     res.json({ success: true, audit: store.snapshot.audit.slice(0, 200) });
+  });
+
+  // ---- Website Form Channels (Website -> Phone Inbox) ----
+
+  router.get('/channels', (_req, res: Response) => {
+    res.json({ success: true, channels: store.snapshot.formChannels });
+  });
+
+  router.post('/channels', (req: Request, res: Response) => {
+    const name = String(req.body.name || '').trim();
+    if (!name) {
+      res.status(422).json({ success: false, message: 'Channel name is required' });
+      return;
+    }
+
+    const channelKey = String(
+      req.body.channel_key || `frm_${crypto.randomBytes(12).toString('hex')}`
+    ).trim();
+
+    if (store.snapshot.formChannels.some((c) => c.channel_key === channelKey)) {
+      res.status(409).json({ success: false, message: 'channel_key already exists' });
+      return;
+    }
+
+    const allowedOrigins: string[] = Array.isArray(req.body.allowed_origins)
+      ? req.body.allowed_origins.map((o: unknown) => String(o).trim()).filter(Boolean)
+      : [];
+
+    const channel: FormChannelRecord = {
+      _id: uuidv4(),
+      channel_key: channelKey,
+      name,
+      website_url: req.body.website_url ? String(req.body.website_url).trim() : undefined,
+      device_id: req.body.device_id ? String(req.body.device_id).trim() : undefined,
+      allowed_origins: allowedOrigins,
+      honeypot_field: req.body.honeypot_field ? String(req.body.honeypot_field).trim() : '_gotcha',
+      is_active: true,
+      createdAt: new Date().toISOString()
+    };
+
+    store.update((draft) => {
+      draft.formChannels.unshift(channel);
+      draft.audit.unshift({
+        _id: uuidv4(),
+        entity_type: 'FORM_CHANNEL',
+        entity_id: channel._id,
+        action: 'CREATED',
+        details: { name: channel.name, channel_key: channel.channel_key },
+        timestamp: channel.createdAt
+      });
+    });
+
+    res.status(201).json({ success: true, channel });
+  });
+
+  router.delete('/channels/:id', (req: Request, res: Response) => {
+    const id = req.params.id;
+    const exists = store.snapshot.formChannels.some((c) => c._id === id || c.channel_key === id);
+    if (!exists) {
+      res.status(404).json({ success: false, message: 'Channel not found' });
+      return;
+    }
+
+    store.update((draft) => {
+      draft.formChannels = draft.formChannels.filter((c) => c._id !== id && c.channel_key !== id);
+    });
+
+    res.json({ success: true, deleted: id });
+  });
+
+  router.get('/submissions', (_req, res: Response) => {
+    res.json({ success: true, submissions: store.snapshot.formSubmissions.slice(0, 200) });
+  });
+
+  // ---- Device key rotation / toggle ----
+
+  router.patch('/devices/:deviceId', (req: Request, res: Response) => {
+    const deviceId = req.params.deviceId;
+    const exists = store.snapshot.devices.some((d) => d.device_id === deviceId);
+    if (!exists) {
+      res.status(404).json({ success: false, message: 'Device not found' });
+      return;
+    }
+
+    let updated: WebhookDeviceRecord | undefined;
+    store.update((draft) => {
+      const target = draft.devices.find((d) => d.device_id === deviceId);
+      if (!target) return;
+      if (typeof req.body.is_active === 'boolean') target.is_active = req.body.is_active;
+      if (typeof req.body.device_name === 'string' && req.body.device_name.trim()) {
+        target.device_name = req.body.device_name.trim();
+      }
+      if (req.body.rotate_keys === true) {
+        target.api_token = crypto.randomBytes(24).toString('hex');
+        target.hmac_secret = crypto.randomBytes(32).toString('hex');
+      }
+      updated = target;
+    });
+
+    res.json({ success: true, device: updated });
   });
 
   return router;

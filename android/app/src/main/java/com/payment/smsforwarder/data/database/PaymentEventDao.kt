@@ -70,4 +70,7 @@ interface PaymentEventDao {
 
     @Query("DELETE FROM payment_events WHERE created_at < :beforeEpochMs")
     suspend fun deleteOlderThan(beforeEpochMs: Long): Int
+
+    @Query("DELETE FROM payment_events WHERE delivery_status = 'SENT'")
+    suspend fun clearSent(): Int
 }

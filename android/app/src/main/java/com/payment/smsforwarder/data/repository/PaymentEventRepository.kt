@@ -71,6 +71,8 @@ class PaymentEventRepository(private val dao: PaymentEventDao) {
         )
     }
 
+    suspend fun clearSent(): Int = dao.clearSent()
+
     sealed class InsertResult {
         data class Inserted(val entity: PaymentEventEntity) : InsertResult()
         data class Duplicate(val existingEventId: String) : InsertResult()

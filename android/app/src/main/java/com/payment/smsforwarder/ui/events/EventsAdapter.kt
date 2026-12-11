@@ -11,7 +11,9 @@ import com.payment.smsforwarder.data.database.PaymentEventEntity
 import com.payment.smsforwarder.data.model.DeliveryStatus
 import com.payment.smsforwarder.databinding.ItemEventBinding
 
-class EventsAdapter : ListAdapter<PaymentEventEntity, EventsAdapter.VH>(DIFF) {
+class EventsAdapter(
+    private val onClick: (PaymentEventEntity) -> Unit = {}
+) : ListAdapter<PaymentEventEntity, EventsAdapter.VH>(DIFF) {
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val binding = ItemEventBinding.inflate(LayoutInflater.from(parent.context), parent, false)
@@ -19,11 +21,12 @@ class EventsAdapter : ListAdapter<PaymentEventEntity, EventsAdapter.VH>(DIFF) {
     }
 
     override fun onBindViewHolder(holder: VH, position: Int) {
-        holder.bind(getItem(position))
+        val item = getItem(position)
+        holder.bind(item, onClick)
     }
 
     class VH(private val binding: ItemEventBinding) : RecyclerView.ViewHolder(binding.root) {
-        fun bind(item: PaymentEventEntity) {
+        fun bind(item: PaymentEventEntity, onClick: (PaymentEventEntity) -> Unit) {
             binding.providerText.text = item.provider.uppercase()
             binding.amountText.text = "৳ ${"%.2f".format(item.amount)} ${item.currency}"
             binding.statusText.text = item.deliveryStatus
@@ -42,6 +45,7 @@ class EventsAdapter : ListAdapter<PaymentEventEntity, EventsAdapter.VH>(DIFF) {
             }
             binding.statusText.setTextColor(color)
             binding.statusText.setBackgroundResource(R.drawable.bg_status_chip)
+            binding.root.setOnClickListener { onClick(item) }
         }
     }
 

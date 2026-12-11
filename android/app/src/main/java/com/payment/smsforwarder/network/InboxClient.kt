@@ -1,0 +1,408 @@
+package com.payment.smsforwarder.network
+
+import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.payment.smsforwarder.data.database.FormSubmissionEntity
+import com.payment.smsforwarder.data.prefs.SecureSettings
+import com.payment.smsforwarder.util.AppConstants
+import com.payment.smsforwarder.util.HmacSigner
+import com.payment.smsforwarder.util.SecurityGuard
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+/**
+ * Universal Website Form Inbox client (Website -> Phone).
+ *
+ * Works out of the box with:
+ *  1) The included server (/inbox/submissions & /inbox/stream) using HMAC device auth
+ *  2) ANY custom website backend JSON API (returning either a JSON array or an object
+ *     with `submissions`, `data`, `items`, `messages`, or `entries`) using Bearer/API Key/None.
+ */
+class InboxClient(private val settings: SecureSettings) {
+
+    private val gson = Gson()
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private val sseClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS) // infinite stream read
+        .retryOnConnectionFailure(true)
+        .build()
+
+    sealed class FetchResult {
+        data class Success(
+            val submissions: List<FormSubmissionEntity>,
+            val serverTimeIso: String?
+        ) : FetchResult()
+
+        data class Failure(val message: String, val httpCode: Int? = null) : FetchResult()
+    }
+
+    suspend fun fetchSubmissions(deviceId: String, sinceIso: String? = null): FetchResult =
+        withContext(Dispatchers.IO) {
+            val baseUrl = settings.webInboxUrl
+            val urlError = SecurityGuard.validateEndpointUrl(baseUrl, settings.requireHttps)
+            if (urlError != null) {
+                return@withContext FetchResult.Failure(urlError)
+            }
+
+            val parsedUrl = baseUrl.toHttpUrlOrNull()
+                ?: return@withContext FetchResult.Failure("Invalid Website Inbox URL")
+
+            val finalUrl = if (!sinceIso.isNullOrBlank()) {
+                parsedUrl.newBuilder().addQueryParameter("since", sinceIso).build()
+            } else {
+                parsedUrl
+            }
+
+            val requestBuilder = Request.Builder().url(finalUrl).get()
+            val authError = applyAuthHeaders(
+                builder = requestBuilder,
+                method = "GET",
+                url = finalUrl.encodedPath + (finalUrl.encodedQuery?.let { "?$it" } ?: ""),
+                bodyJson = null,
+                deviceId = deviceId
+            )
+            if (authError != null) {
+                return@withContext FetchResult.Failure(authError)
+            }
+
+            try {
+                httpClient.newCall(requestBuilder.build()).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        return@withContext FetchResult.Failure(
+                            "HTTP ${response.code}: ${raw.take(200).ifBlank { response.message }}",
+                            response.code
+                        )
+                    }
+                    val (items, serverTime) = parseSubmissionsPayload(raw)
+                    FetchResult.Success(items, serverTime)
+                }
+            } catch (e: Exception) {
+                FetchResult.Failure(e.message ?: "Network error")
+            }
+        }
+
+    suspend fun updateRemoteSubmission(
+        deviceId: String,
+        submissionId: String,
+        isRead: Boolean? = null,
+        isStarred: Boolean? = null,
+        status: String? = null,
+        notes: String? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        val baseUrl = settings.webInboxUrl.trimEnd('/')
+        if (SecurityGuard.validateEndpointUrl(baseUrl, settings.requireHttps) != null) return@withContext false
+
+        val targetUrl = "$baseUrl/$submissionId"
+        val bodyObj = JsonObject().apply {
+            isRead?.let { addProperty("is_read", it) }
+            isStarred?.let { addProperty("is_starred", it) }
+            status?.let { addProperty("status", it) }
+            notes?.let { addProperty("notes", it) }
+        }
+        val bodyJson = gson.toJson(bodyObj)
+        val parsed = targetUrl.toHttpUrlOrNull() ?: return@withContext false
+
+        val reqBuilder = Request.Builder()
+            .url(parsed)
+            .patch(bodyJson.toRequestBody(jsonMediaType))
+
+        if (applyAuthHeaders(reqBuilder, "PATCH", parsed.encodedPath, bodyJson, deviceId) != null) {
+            return@withContext false
+        }
+
+        try {
+            httpClient.newCall(reqBuilder.build()).execute().use { it.isSuccessful }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun deleteRemoteSubmission(deviceId: String, submissionId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val baseUrl = settings.webInboxUrl.trimEnd('/')
+            if (SecurityGuard.validateEndpointUrl(baseUrl, settings.requireHttps) != null) return@withContext false
+
+            val targetUrl = "$baseUrl/$submissionId"
+            val parsed = targetUrl.toHttpUrlOrNull() ?: return@withContext false
+            val reqBuilder = Request.Builder().url(parsed).delete()
+
+            if (applyAuthHeaders(reqBuilder, "DELETE", parsed.encodedPath, null, deviceId) != null) {
+                return@withContext false
+            }
+
+            try {
+                httpClient.newCall(reqBuilder.build()).execute().use { it.isSuccessful }
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+    /**
+     * Opens a blocking SSE stream (call on Dispatchers.IO). Returns the OkHttp Call so
+     * callers can cancel it cleanly when the service stops.
+     */
+    fun createSseCall(deviceId: String): Call? {
+        val streamUrl = settings.resolvedInboxStreamUrl()
+        if (streamUrl.isBlank()) return null
+        if (SecurityGuard.validateEndpointUrl(streamUrl, settings.requireHttps) != null) return null
+
+        val parsed = streamUrl.toHttpUrlOrNull() ?: return null
+        val reqBuilder = Request.Builder()
+            .url(parsed)
+            .header("Accept", "text/event-stream")
+            .get()
+
+        val pathAndQuery = parsed.encodedPath + (parsed.encodedQuery?.let { "?$it" } ?: "")
+        if (applyAuthHeaders(reqBuilder, "GET", pathAndQuery, null, deviceId) != null) {
+            return null
+        }
+
+        return sseClient.newCall(reqBuilder.build())
+    }
+
+    fun readSseLoop(
+        call: Call,
+        onSubmission: (FormSubmissionEntity) -> Unit
+    ) {
+        call.execute().use { response ->
+            if (!response.isSuccessful) return
+            val body = response.body ?: return
+            val reader = BufferedReader(InputStreamReader(body.byteStream()))
+            var currentEvent = ""
+            val dataLines = StringBuilder()
+
+            while (!call.isCanceled()) {
+                val line = reader.readLine() ?: break
+                when {
+                    line.startsWith("event:") -> {
+                        currentEvent = line.removePrefix("event:").trim()
+                    }
+                    line.startsWith("data:") -> {
+                        if (dataLines.isNotEmpty()) dataLines.append('\n')
+                        dataLines.append(line.removePrefix("data:").trim())
+                    }
+                    line.isEmpty() -> {
+                        if (currentEvent == "submission" && dataLines.isNotEmpty()) {
+                            parseSingleSubmission(dataLines.toString())?.let(onSubmission)
+                        }
+                        currentEvent = ""
+                        dataLines.setLength(0)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyAuthHeaders(
+        builder: Request.Builder,
+        method: String,
+        url: String,
+        bodyJson: String?,
+        deviceId: String
+    ): String? {
+        return when (settings.webInboxAuthMode.uppercase()) {
+            AppConstants.AUTH_MODE_HMAC -> {
+                if (settings.apiToken.isBlank() || settings.hmacSecret.isBlank()) {
+                    return "API token and HMAC secret are required for HMAC mode"
+                }
+                val ts = System.currentTimeMillis().toString()
+                val signedPayload = if (!bodyJson.isNullOrEmpty()) bodyJson else "$method:$url"
+                val sig = HmacSigner.sign("$ts.$signedPayload", settings.hmacSecret)
+                builder.header(AppConstants.HEADER_API_TOKEN, settings.apiToken)
+                builder.header(AppConstants.HEADER_DEVICE_ID, deviceId)
+                builder.header(AppConstants.HEADER_TIMESTAMP, ts)
+                builder.header(AppConstants.HEADER_HMAC_SIGNATURE, sig)
+                null
+            }
+            AppConstants.AUTH_MODE_BEARER -> {
+                val token = settings.webInboxAuthToken.ifBlank { settings.apiToken }
+                if (token.isBlank()) return "Bearer token is required"
+                builder.header("Authorization", "Bearer $token")
+                null
+            }
+            AppConstants.AUTH_MODE_API_KEY -> {
+                val token = settings.webInboxAuthToken.ifBlank { settings.apiToken }
+                if (token.isBlank()) return "API key is required"
+                builder.header("X-Api-Key", token)
+                null
+            }
+            AppConstants.AUTH_MODE_NONE -> null
+            else -> null
+        }
+    }
+
+    internal fun parseSubmissionsPayload(rawJson: String): Pair<List<FormSubmissionEntity>, String?> {
+        if (rawJson.isBlank()) return emptyList<FormSubmissionEntity>() to null
+        val root = JsonParser.parseString(rawJson)
+        var serverTime: String? = null
+
+        val array: JsonArray? = when {
+            root.isJsonArray -> root.asJsonArray
+            root.isJsonObject -> {
+                val obj = root.asJsonObject
+                serverTime = obj.stringOrNull("server_time") ?: obj.stringOrNull("time")
+                listOf("submissions", "data", "items", "messages", "contacts", "entries", "results")
+                    .firstNotNullOfOrNull { key ->
+                        val el = obj.get(key)
+                        if (el != null && el.isJsonArray) el.asJsonArray else null
+                    }
+            }
+            else -> null
+        }
+
+        if (array == null) return emptyList<FormSubmissionEntity>() to serverTime
+
+        val list = array.mapNotNull { el ->
+            if (el.isJsonObject) mapJsonToEntity(el.asJsonObject) else null
+        }
+        return list to serverTime
+    }
+
+    internal fun parseSingleSubmission(rawJson: String): FormSubmissionEntity? {
+        return try {
+            val el = JsonParser.parseString(rawJson)
+            if (el.isJsonObject) mapJsonToEntity(el.asJsonObject) else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun mapJsonToEntity(obj: JsonObject): FormSubmissionEntity {
+        val fieldsMap = linkedMapOf<String, String>()
+        val nestedFields = obj.get("fields")
+        if (nestedFields != null && nestedFields.isJsonObject) {
+            for ((k, v) in nestedFields.asJsonObject.entrySet()) {
+                val str = elementToString(v)
+                if (str.isNotBlank()) fieldsMap[k] = str
+            }
+        } else {
+            val metaKeys = setOf(
+                "_id", "id", "status", "is_read", "isRead", "is_starred", "isStarred",
+                "createdAt", "created_at", "updatedAt", "updated_at", "notes"
+            )
+            for ((k, v) in obj.entrySet()) {
+                if (k !in metaKeys) {
+                    val str = elementToString(v)
+                    if (str.isNotBlank()) fieldsMap[k] = str
+                }
+            }
+        }
+
+        val id = obj.stringOrNull("_id")
+            ?: obj.stringOrNull("id")
+            ?: obj.stringOrNull("submission_id")
+            ?: "sub_${UUID.nameUUIDFromBytes(obj.toString().toByteArray())}"
+
+        val sourceName = obj.stringOrNull("source_name")
+            ?: obj.stringOrNull("source")
+            ?: obj.stringOrNull("website")
+            ?: "Website Form"
+
+        val formName = obj.stringOrNull("form_name")
+            ?: obj.stringOrNull("form_type")
+            ?: obj.stringOrNull("type")
+            ?: sourceName
+
+        val senderName = obj.stringOrNull("sender_name")
+            ?: obj.stringOrNull("name")
+            ?: obj.stringOrNull("full_name")
+            ?: obj.stringOrNull("client_name")
+            ?: fieldsMap["name"]
+            ?: "Website Visitor"
+
+        val senderEmail = obj.stringOrNull("sender_email")
+            ?: obj.stringOrNull("email")
+            ?: fieldsMap["email"]
+
+        val senderPhone = obj.stringOrNull("sender_phone")
+            ?: obj.stringOrNull("phone")
+            ?: obj.stringOrNull("mobile")
+            ?: fieldsMap["phone"]
+
+        val subject = obj.stringOrNull("subject")
+            ?: obj.stringOrNull("title")
+            ?: obj.stringOrNull("project")
+            ?: "$formName from $senderName"
+
+        val message = obj.stringOrNull("message")
+            ?: obj.stringOrNull("body")
+            ?: obj.stringOrNull("details")
+            ?: obj.stringOrNull("description")
+            ?: fieldsMap.entries.joinToString("\n") { "${it.key}: ${it.value}" }
+
+        val receivedIso = obj.stringOrNull("createdAt")
+            ?: obj.stringOrNull("created_at")
+            ?: obj.stringOrNull("timestamp")
+            ?: Instant.now().toString()
+
+        val createdMs = try {
+            Instant.parse(receivedIso).toEpochMilli()
+        } catch (_: Exception) {
+            System.currentTimeMillis()
+        }
+
+        return FormSubmissionEntity(
+            id = id,
+            sourceName = sourceName,
+            formName = formName,
+            senderName = senderName,
+            senderEmail = senderEmail,
+            senderPhone = senderPhone,
+            subject = subject,
+            message = message,
+            fieldsJson = gson.toJson(fieldsMap),
+            sourceUrl = obj.stringOrNull("source_url") ?: obj.stringOrNull("url"),
+            status = obj.stringOrNull("status") ?: "NEW",
+            isRead = obj.boolOrDefault("is_read", obj.boolOrDefault("isRead", false)),
+            isStarred = obj.boolOrDefault("is_starred", obj.boolOrDefault("isStarred", false)),
+            notes = obj.stringOrNull("notes"),
+            receivedAtIso = receivedIso,
+            createdAtMs = createdMs,
+            updatedAtMs = System.currentTimeMillis()
+        )
+    }
+
+    private fun JsonObject.stringOrNull(key: String): String? {
+        val el = get(key) ?: return null
+        if (el.isJsonNull) return null
+        return elementToString(el).takeIf { it.isNotBlank() }
+    }
+
+    private fun JsonObject.boolOrDefault(key: String, default: Boolean): Boolean {
+        val el = get(key) ?: return default
+        if (el.isJsonNull || !el.isJsonPrimitive) return default
+        return try {
+            el.asBoolean
+        } catch (_: Exception) {
+            default
+        }
+    }
+
+    private fun elementToString(el: JsonElement): String {
+        if (el.isJsonNull) return ""
+        return if (el.isJsonPrimitive) el.asString.trim() else el.toString()
+    }
+}

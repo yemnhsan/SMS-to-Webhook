@@ -63,6 +63,14 @@ class WebhookDeliveryWorker(
             is WebhookClient.Result.Failure -> {
                 app.repository.markFailed(eventId, nextAttempt, result.message)
                 if (!result.retryable || nextAttempt >= AppConstants.MAX_RETRY_ATTEMPTS) {
+                    if (app.secureSettings.notifyOnPaymentFailed) {
+                        com.payment.smsforwarder.util.InboxNotifier.notifyPaymentDeliveryFailed(
+                            app,
+                            entity.provider,
+                            entity.transactionId,
+                            result.message
+                        )
+                    }
                     Outcome.GIVE_UP
                 } else {
                     val delayIdx = (nextAttempt - 1).coerceIn(0, AppConstants.RETRY_DELAYS_SECONDS.lastIndex)

@@ -57,6 +57,20 @@
             android:label="@string/title_simulator"
             android:parentActivityName=".ui.dashboard.DashboardActivity" />
 
+        <!-- Website Form Inbox Activity (Website -> Phone) -->
+        <activity
+            android:name=".ui.inbox.InboxActivity"
+            android:exported="false"
+            android:label="@string/title_web_inbox"
+            android:parentActivityName=".ui.dashboard.DashboardActivity" />
+
+        <!-- Website Form Submission Detail Activity -->
+        <activity
+            android:name=".ui.inbox.SubmissionDetailActivity"
+            android:exported="false"
+            android:label="@string/title_submission_detail"
+            android:parentActivityName=".ui.inbox.InboxActivity" />
+
         <!-- SMS Receiver with High Priority -->
         <receiver
             android:name=".receiver.SmsBroadcastReceiver"

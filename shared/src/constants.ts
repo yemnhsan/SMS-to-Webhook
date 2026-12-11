@@ -45,3 +45,12 @@ export type EventStatus = (typeof EVENT_STATUS)[keyof typeof EVENT_STATUS];
 export const RETRY_DELAYS_SECONDS = [10, 30, 60, 300, 900, 1800] as const;
 
 export const DEFAULT_CURRENCY = 'BDT';
+
+export const SUBMISSION_STATUS = {
+  NEW: 'NEW',
+  READ: 'READ',
+  REPLIED: 'REPLIED',
+  ARCHIVED: 'ARCHIVED'
+} as const;
+
+export type SubmissionStatus = (typeof SUBMISSION_STATUS)[keyof typeof SUBMISSION_STATUS];

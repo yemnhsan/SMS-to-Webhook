@@ -1,5 +1,6 @@
 package com.payment.smsforwarder.network
 
+import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
@@ -15,7 +16,7 @@ interface WebhookApi {
         @Header("X-Signature") signature: String,
         @Header("X-Device-Id") deviceId: String,
         @Header("X-Timestamp") timestamp: String,
-        @Header("Content-Type") contentType: String = "application/json",
-        @Body payload: WebhookPaymentPayload
+        @Header("X-Nonce") nonce: String,
+        @Body rawJsonBody: RequestBody
     ): Response<ResponseBody>
 }

@@ -18,11 +18,12 @@ class BootCompletedReceiver : BroadcastReceiver() {
         Log.i(TAG, "Boot/replace received — restoring gateway workers")
         DeliveryScheduler.ensurePeriodicRetry(context)
         DeliveryScheduler.enqueueAllPending(context)
+        DeliveryScheduler.ensurePeriodicInboxSync(context)
 
         val app = context.applicationContext as? GatewayApp
         if (app != null &&
             app.secureSettings.foregroundServiceEnabled &&
-            app.secureSettings.isConfigured()
+            (app.secureSettings.isConfigured() || app.secureSettings.isWebInboxConfigured())
         ) {
             GatewayForegroundService.start(context)
         }

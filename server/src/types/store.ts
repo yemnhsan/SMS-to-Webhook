@@ -1,5 +1,7 @@
 import type {
   AuditLogRecord,
+  FormChannelRecord,
+  FormSubmissionRecord,
   OrderRecord,
   PaymentEventRecord,
   PaymentRecord,
@@ -11,6 +13,8 @@ export interface DataStore {
   events: PaymentEventRecord[];
   payments: PaymentRecord[];
   orders: OrderRecord[];
+  formChannels: FormChannelRecord[];
+  formSubmissions: FormSubmissionRecord[];
   audit: AuditLogRecord[];
 }
 
@@ -20,6 +24,8 @@ export function emptyStore(): DataStore {
     events: [],
     payments: [],
     orders: [],
+    formChannels: [],
+    formSubmissions: [],
     audit: []
   };
 }

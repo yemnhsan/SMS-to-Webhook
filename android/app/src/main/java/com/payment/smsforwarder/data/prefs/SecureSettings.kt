@@ -4,24 +4,39 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.payment.smsforwarder.util.AppConstants
 
 class SecureSettings(context: Context) {
 
-    private val prefs: SharedPreferences = try {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            context,
-            PREFS_NAME,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
-    } catch (_: Exception) {
-        // Fallback for emulators / keystore issues during development
-        context.getSharedPreferences(PREFS_NAME_FALLBACK, Context.MODE_PRIVATE)
+    val isHardwareEncrypted: Boolean
+
+    private val prefs: SharedPreferences
+
+    init {
+        var encrypted = false
+        prefs = try {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            val encPrefs = EncryptedSharedPreferences.create(
+                context,
+                PREFS_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+            encrypted = true
+            encPrefs
+        } catch (_: Exception) {
+            // Fallback for emulators / keystore issues during development
+            context.getSharedPreferences(PREFS_NAME_FALLBACK, Context.MODE_PRIVATE)
+        }
+        isHardwareEncrypted = encrypted
     }
+
+    // ---- Outbound SMS Webhook Settings ----
 
     var webhookUrl: String
         get() = prefs.getString(KEY_WEBHOOK_URL, "") ?: ""
@@ -51,14 +66,178 @@ class SecureSettings(context: Context) {
         get() = prefs.getString(KEY_FILTER_SENDERS, "") ?: ""
         set(value) = prefs.edit().putString(KEY_FILTER_SENDERS, value.trim()).apply()
 
+    var filterKeywords: String
+        get() = prefs.getString(KEY_FILTER_KEYWORDS, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_FILTER_KEYWORDS, value.trim()).apply()
+
+    var forwardAllSms: Boolean
+        get() = prefs.getBoolean(KEY_FORWARD_ALL_SMS, false)
+        set(value) = prefs.edit().putBoolean(KEY_FORWARD_ALL_SMS, value).apply()
+
+    var minAmount: Double
+        get() = prefs.getString(KEY_MIN_AMOUNT, "0")?.toDoubleOrNull() ?: 0.0
+        set(value) = prefs.edit().putString(KEY_MIN_AMOUNT, value.coerceAtLeast(0.0).toString()).apply()
+
+    // ---- Security Settings ----
+
+    var requireHttps: Boolean
+        get() = prefs.getBoolean(KEY_REQUIRE_HTTPS, true)
+        set(value) = prefs.edit().putBoolean(KEY_REQUIRE_HTTPS, value).apply()
+
+    var appLockEnabled: Boolean
+        get() = prefs.getBoolean(KEY_APP_LOCK, false)
+        set(value) = prefs.edit().putBoolean(KEY_APP_LOCK, value).apply()
+
+    var screenSecurityEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SCREEN_SECURITY, true)
+        set(value) = prefs.edit().putBoolean(KEY_SCREEN_SECURITY, value).apply()
+
+    var notifyOnPaymentFailed: Boolean
+        get() = prefs.getBoolean(KEY_NOTIFY_PAYMENT_FAILED, true)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIFY_PAYMENT_FAILED, value).apply()
+
+    // ---- Inbound Website Form Inbox Settings (Website -> Phone) ----
+
+    var webInboxEnabled: Boolean
+        get() = prefs.getBoolean(KEY_WEB_INBOX_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_WEB_INBOX_ENABLED, value).apply()
+
+    /**
+     * Endpoint where the phone fetches website form submissions (GET).
+     * Works with the included server (/inbox/submissions) OR any custom website JSON API.
+     */
+    var webInboxUrl: String
+        get() = prefs.getString(KEY_WEB_INBOX_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_WEB_INBOX_URL, value.trim()).apply()
+
+    /**
+     * Optional SSE real-time stream URL. If blank and webInboxUrl ends with /inbox/submissions,
+     * it is automatically derived as /inbox/stream.
+     */
+    var webInboxStreamUrl: String
+        get() = prefs.getString(KEY_WEB_INBOX_STREAM_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_WEB_INBOX_STREAM_URL, value.trim()).apply()
+
+    /**
+     * Public form submission URL shown in the Integration Snippet Helper
+     * (e.g., https://your-server.com/forms/submit/<channelKey>).
+     */
+    var webInboxFormEndpoint: String
+        get() = prefs.getString(KEY_WEB_INBOX_FORM_ENDPOINT, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_WEB_INBOX_FORM_ENDPOINT, value.trim()).apply()
+
+    /**
+     * One of: HMAC (uses device apiToken + hmacSecret), BEARER, API_KEY, NONE
+     */
+    var webInboxAuthMode: String
+        get() = prefs.getString(KEY_WEB_INBOX_AUTH_MODE, AppConstants.AUTH_MODE_HMAC)
+            ?: AppConstants.AUTH_MODE_HMAC
+        set(value) = prefs.edit().putString(KEY_WEB_INBOX_AUTH_MODE, value.trim().uppercase()).apply()
+
+    /**
+     * Optional token for BEARER or API_KEY mode when connecting directly to a custom website API.
+     */
+    var webInboxAuthToken: String
+        get() = prefs.getString(KEY_WEB_INBOX_AUTH_TOKEN, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_WEB_INBOX_AUTH_TOKEN, value.trim()).apply()
+
+    var webInboxNotificationsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_WEB_INBOX_NOTIFICATIONS, true)
+        set(value) = prefs.edit().putBoolean(KEY_WEB_INBOX_NOTIFICATIONS, value).apply()
+
+    var webInboxLastSyncIso: String
+        get() = prefs.getString(KEY_WEB_INBOX_LAST_SYNC, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_WEB_INBOX_LAST_SYNC, value.trim()).apply()
+
     fun isConfigured(): Boolean =
         webhookUrl.isNotBlank() && apiToken.isNotBlank() && hmacSecret.isNotBlank()
+
+    fun isWebInboxConfigured(): Boolean =
+        webInboxEnabled && webInboxUrl.isNotBlank()
+
+    fun resolvedInboxStreamUrl(): String {
+        if (webInboxStreamUrl.isNotBlank()) return webInboxStreamUrl
+        val url = webInboxUrl.trimEnd('/')
+        return if (url.endsWith("/inbox/submissions")) {
+            url.removeSuffix("/submissions") + "/stream"
+        } else {
+            ""
+        }
+    }
 
     fun allowedSenders(): List<String> =
         filterSenders
             .split(',', ';', '\n')
             .map { it.trim().uppercase() }
             .filter { it.isNotEmpty() }
+
+    fun requiredKeywords(): List<String> =
+        filterKeywords
+            .split(',', ';', '\n')
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+
+    /**
+     * Exports non-empty gateway & website inbox settings as a portable JSON object
+     * for 1-tap backup / transfer between devices.
+     */
+    fun exportConfigJson(includeSecrets: Boolean = false): String {
+        val obj = JsonObject().apply {
+            addProperty("device_name", deviceName)
+            addProperty("webhook_url", webhookUrl)
+            if (includeSecrets) {
+                addProperty("api_token", apiToken)
+                addProperty("hmac_secret", hmacSecret)
+                addProperty("web_inbox_auth_token", webInboxAuthToken)
+            }
+            addProperty("filter_senders", filterSenders)
+            addProperty("filter_keywords", filterKeywords)
+            addProperty("forward_all_sms", forwardAllSms)
+            addProperty("require_https", requireHttps)
+            addProperty("web_inbox_enabled", webInboxEnabled)
+            addProperty("web_inbox_url", webInboxUrl)
+            addProperty("web_inbox_stream_url", webInboxStreamUrl)
+            addProperty("web_inbox_form_endpoint", webInboxFormEndpoint)
+            addProperty("web_inbox_auth_mode", webInboxAuthMode)
+        }
+        return Gson().toJson(obj)
+    }
+
+    /**
+     * Imports settings from a JSON string. Returns number of fields applied.
+     */
+    fun importConfigJson(rawJson: String): Int {
+        val obj = Gson().fromJson(rawJson.trim(), JsonObject::class.java)
+            ?: throw IllegalArgumentException("Invalid JSON")
+        var applied = 0
+        fun str(key: String, apply: (String) -> Unit) {
+            if (obj.has(key) && !obj.get(key).isJsonNull) {
+                apply(obj.get(key).asString)
+                applied++
+            }
+        }
+        fun bool(key: String, apply: (Boolean) -> Unit) {
+            if (obj.has(key) && !obj.get(key).isJsonNull) {
+                apply(obj.get(key).asBoolean)
+                applied++
+            }
+        }
+        str("device_name") { deviceName = it }
+        str("webhook_url") { webhookUrl = it }
+        str("api_token") { apiToken = it }
+        str("hmac_secret") { hmacSecret = it }
+        str("filter_senders") { filterSenders = it }
+        str("filter_keywords") { filterKeywords = it }
+        bool("forward_all_sms") { forwardAllSms = it }
+        bool("require_https") { requireHttps = it }
+        bool("web_inbox_enabled") { webInboxEnabled = it }
+        str("web_inbox_url") { webInboxUrl = it }
+        str("web_inbox_stream_url") { webInboxStreamUrl = it }
+        str("web_inbox_form_endpoint") { webInboxFormEndpoint = it }
+        str("web_inbox_auth_mode") { webInboxAuthMode = it }
+        str("web_inbox_auth_token") { webInboxAuthToken = it }
+        return applied
+    }
 
     companion object {
         private const val PREFS_NAME = "gateway_secure_prefs"
@@ -70,5 +249,20 @@ class SecureSettings(context: Context) {
         private const val KEY_GATEWAY_ENABLED = "gateway_enabled"
         private const val KEY_FOREGROUND_SERVICE = "foreground_service"
         private const val KEY_FILTER_SENDERS = "filter_senders"
+        private const val KEY_FILTER_KEYWORDS = "filter_keywords"
+        private const val KEY_FORWARD_ALL_SMS = "forward_all_sms"
+        private const val KEY_MIN_AMOUNT = "min_amount"
+        private const val KEY_REQUIRE_HTTPS = "require_https"
+        private const val KEY_APP_LOCK = "app_lock_enabled"
+        private const val KEY_SCREEN_SECURITY = "screen_security_enabled"
+        private const val KEY_NOTIFY_PAYMENT_FAILED = "notify_payment_failed"
+        private const val KEY_WEB_INBOX_ENABLED = "web_inbox_enabled"
+        private const val KEY_WEB_INBOX_URL = "web_inbox_url"
+        private const val KEY_WEB_INBOX_STREAM_URL = "web_inbox_stream_url"
+        private const val KEY_WEB_INBOX_FORM_ENDPOINT = "web_inbox_form_endpoint"
+        private const val KEY_WEB_INBOX_AUTH_MODE = "web_inbox_auth_mode"
+        private const val KEY_WEB_INBOX_AUTH_TOKEN = "web_inbox_auth_token"
+        private const val KEY_WEB_INBOX_NOTIFICATIONS = "web_inbox_notifications"
+        private const val KEY_WEB_INBOX_LAST_SYNC = "web_inbox_last_sync"
     }
 }

@@ -1,38 +1,79 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Payment SMS Gateway</string>
+    <string name="app_name">Payment &amp; Web Gateway</string>
     <string name="status_connected">ONLINE &amp; READY</string>
     <string name="status_offline">OFFLINE / UNCONFIGURED</string>
     <string name="title_event_history">Transaction Events</string>
-    <string name="title_settings">Gateway Settings</string>
+    <string name="title_settings">Gateway &amp; Security Settings</string>
     <string name="title_simulator">Test SMS Simulator</string>
+    <string name="title_web_inbox">Website Form Inbox</string>
+    <string name="title_submission_detail">Submission Details</string>
+
     <string name="btn_test_webhook">TEST WEBHOOK</string>
-    <string name="btn_view_events">VIEW EVENTS</string>
+    <string name="btn_view_events">VIEW SMS EVENTS</string>
     <string name="btn_simulate_sms">SIMULATE SMS</string>
-    <string name="btn_settings">SETTINGS</string>
+    <string name="btn_settings">SETTINGS &amp; SECURITY</string>
     <string name="btn_retry_pending">RETRY PENDING QUEUE</string>
+    <string name="btn_open_web_inbox">OPEN WEBSITE INBOX</string>
+    <string name="btn_sync_inbox">SYNC NOW</string>
+    <string name="btn_connect_website">CONNECT WEBSITE</string>
+    <string name="btn_demo_submission">ADD DEMO FORM</string>
+    <string name="btn_test_inbox">TEST WEBSITE INBOX</string>
+    <string name="btn_import_config">IMPORT JSON</string>
+    <string name="btn_export_config">EXPORT JSON</string>
+    <string name="btn_clear_sent">CLEAR SENT</string>
+
     <string name="label_last_event">Last Payment Event</string>
+    <string name="label_web_inbox_card">Website Form Inbox (Web → Phone)</string>
     <string name="label_queue">Queue: %1$d</string>
     <string name="label_sent">Sent: %1$d</string>
     <string name="label_failed">Failed: %1$d</string>
     <string name="stat_queue">Queue</string>
     <string name="stat_sent">Sent</string>
     <string name="stat_failed">Failed</string>
-    <string name="foreground_service_title">Payment SMS Gateway Active</string>
-    <string name="foreground_service_desc">Listening for verified payment notifications</string>
+
+    <string name="foreground_service_title">Payment &amp; Web Gateway Active</string>
+    <string name="foreground_service_desc">Listening for verified payment SMS</string>
+    <string name="foreground_service_desc_both">Listening for payment SMS &amp; live website forms</string>
+    <string name="channel_web_inbox_title">Website Form Submissions</string>
+    <string name="channel_web_inbox_desc">Instant alerts when someone submits a form on your website</string>
+    <string name="channel_payment_alerts_title">Payment Delivery Alerts</string>
+    <string name="channel_payment_alerts_desc">Alerts when a payment webhook fails to deliver</string>
+
     <string name="no_events_yet">No payment events yet.</string>
-    <string name="device_id_label">Device: %1$s</string>
+    <string name="no_submissions_yet">No website form submissions yet.\nTap Connect Website or Add Demo Form to get started.</string>
+    <string name="device_id_label">Device: %1$s (tap to copy)</string>
+    <string name="unread_badge">%1$d unread</string>
+
     <string name="toast_retry_queued">Pending queue scheduled for delivery</string>
     <string name="toast_settings_saved">Settings saved</string>
     <string name="toast_permissions_granted">Permissions granted</string>
     <string name="toast_permissions_denied">Some permissions were denied</string>
-    <string name="setting_gateway_enabled">Gateway enabled</string>
-    <string name="setting_foreground_service">Keep foreground service running</string>
+    <string name="toast_copied">Copied to clipboard</string>
+
+    <string name="setting_gateway_enabled">SMS Gateway enabled</string>
+    <string name="setting_foreground_service">Keep foreground service running (SMS + live web inbox)</string>
+    <string name="setting_forward_all_sms">Forward all matching SMS (advanced non-payment mode)</string>
+    <string name="setting_require_https">Require HTTPS for remote URLs (recommended)</string>
+    <string name="setting_app_lock">Require Biometric / PIN unlock</string>
+    <string name="setting_screen_security">Block screenshots &amp; recents preview (FLAG_SECURE)</string>
+    <string name="setting_notify_failed">Notify on permanent payment delivery failure</string>
+    <string name="setting_web_inbox_enabled">Enable Website Form Inbox (Website → Phone)</string>
+    <string name="setting_web_inbox_notify">Notify on new website form submissions</string>
+
     <string name="hint_device_name">Device name</string>
-    <string name="hint_webhook_url">Webhook URL (https://…)</string>
+    <string name="hint_webhook_url">SMS Webhook URL (https://…)</string>
     <string name="hint_api_token">API token</string>
     <string name="hint_hmac_secret">HMAC secret</string>
     <string name="hint_filter_senders">Allowed SMS senders (optional, comma-separated)</string>
+    <string name="hint_filter_keywords">Required SMS keywords (optional, comma-separated)</string>
+    <string name="hint_min_amount">Minimum payment amount (optional, 0 = any)</string>
+    <string name="hint_web_inbox_url">Website Inbox API URL (e.g. https://…/inbox/submissions)</string>
+    <string name="hint_web_inbox_form_url">Public Form POST URL (for HTML/JS snippet, optional)</string>
+    <string name="hint_web_inbox_auth_mode">Inbox Auth Mode (HMAC, BEARER, API_KEY, NONE)</string>
+    <string name="hint_web_inbox_auth_token">Inbox Bearer / API Key token (optional if using HMAC)</string>
+    <string name="hint_search_inbox">Search name, email, form, message…</string>
+
     <string name="btn_save_settings">SAVE SETTINGS</string>
     <string name="btn_request_permissions">REQUEST SMS &amp; BATTERY PERMISSIONS</string>
     <string name="simulator_help">Paste a payment SMS to parse and enqueue a webhook delivery without waiting for a real message.</string>

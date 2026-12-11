@@ -1,4 +1,4 @@
-import { PaymentProvider, OrderStatus, PaymentStatus, EventStatus } from './constants';
+import { PaymentProvider, OrderStatus, PaymentStatus, EventStatus, SubmissionStatus } from './constants';
 
 export interface NormalizedPaymentEvent {
   event_id: string;
@@ -103,9 +103,51 @@ export interface WebhookDeviceRecord {
   metadata?: Record<string, any>;
 }
 
+export interface FormChannelRecord {
+  _id: string;
+  channel_key: string;
+  name: string;
+  website_url?: string;
+  device_id?: string;
+  allowed_origins: string[];
+  honeypot_field?: string;
+  is_active: boolean;
+  createdAt: string;
+}
+
+export interface FormSubmissionRecord {
+  _id: string;
+  channel_id: string;
+  channel_key: string;
+  source_name: string;
+  form_name: string;
+  sender_name: string;
+  sender_email?: string;
+  sender_phone?: string;
+  subject?: string;
+  message: string;
+  fields: Record<string, string>;
+  source_url?: string;
+  ip_address?: string;
+  user_agent?: string;
+  status: SubmissionStatus;
+  is_read: boolean;
+  is_starred: boolean;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AuditLogRecord {
   _id: string;
-  entity_type: 'ORDER' | 'PAYMENT' | 'WEBHOOK_EVENT' | 'DEVICE' | 'SECURITY';
+  entity_type:
+    | 'ORDER'
+    | 'PAYMENT'
+    | 'WEBHOOK_EVENT'
+    | 'DEVICE'
+    | 'SECURITY'
+    | 'FORM_CHANNEL'
+    | 'FORM_SUBMISSION';
   entity_id: string;
   action: string;
   details: Record<string, any>;

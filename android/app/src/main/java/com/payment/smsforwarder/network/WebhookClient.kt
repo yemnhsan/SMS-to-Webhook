@@ -2,34 +2,45 @@ package com.payment.smsforwarder.network
 
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.payment.smsforwarder.BuildConfig
 import com.payment.smsforwarder.data.model.NormalizedPaymentEvent
 import com.payment.smsforwarder.data.prefs.SecureSettings
+import com.payment.smsforwarder.util.AppConstants
 import com.payment.smsforwarder.util.HmacSigner
+import com.payment.smsforwarder.util.SecurityGuard
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
-import retrofit2.converter.gson.GsonConverterFactory
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 class WebhookClient(private val settings: SecureSettings) {
 
     private val gson: Gson = GsonBuilder().serializeNulls().create()
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private val okHttp: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
-        .addInterceptor(
-            HttpLoggingInterceptor().apply {
-                level = HttpLoggingInterceptor.Level.BASIC
+        .apply {
+            if (BuildConfig.DEBUG) {
+                val logger = HttpLoggingInterceptor().apply {
+                    level = HttpLoggingInterceptor.Level.BASIC
+                    redactHeader(AppConstants.HEADER_API_TOKEN)
+                    redactHeader(AppConstants.HEADER_HMAC_SIGNATURE)
+                    redactHeader("Authorization")
+                }
+                addInterceptor(logger)
             }
-        )
+        }
         .build()
 
     private val api: WebhookApi = Retrofit.Builder()
         .baseUrl("https://placeholder.local/") // overridden by @Url
         .client(okHttp)
-        .addConverterFactory(GsonConverterFactory.create(gson))
         .build()
         .create(WebhookApi::class.java)
 
@@ -40,8 +51,9 @@ class WebhookClient(private val settings: SecureSettings) {
 
     suspend fun deliver(event: NormalizedPaymentEvent): Result {
         val url = settings.webhookUrl
-        if (url.isBlank()) {
-            return Result.Failure(null, "Webhook URL not configured", retryable = false)
+        val urlError = SecurityGuard.validateEndpointUrl(url, settings.requireHttps)
+        if (urlError != null) {
+            return Result.Failure(null, urlError, retryable = false)
         }
         if (settings.apiToken.isBlank() || settings.hmacSecret.isBlank()) {
             return Result.Failure(null, "API token or HMAC secret missing", retryable = false)
@@ -50,8 +62,10 @@ class WebhookClient(private val settings: SecureSettings) {
         val payload = WebhookPaymentPayload.from(event)
         val bodyJson = gson.toJson(payload)
         val timestamp = System.currentTimeMillis().toString()
+        val nonce = UUID.randomUUID().toString()
         val signatureBase = "$timestamp.$bodyJson"
         val signature = HmacSigner.sign(signatureBase, settings.hmacSecret)
+        val requestBody = bodyJson.toRequestBody(jsonMediaType)
 
         return try {
             val response = api.postPayment(
@@ -60,7 +74,8 @@ class WebhookClient(private val settings: SecureSettings) {
                 signature = signature,
                 deviceId = event.deviceId,
                 timestamp = timestamp,
-                payload = payload
+                nonce = nonce,
+                rawJsonBody = requestBody
             )
             val responseBody = response.body()?.string()
                 ?: response.errorBody()?.string()
@@ -75,7 +90,7 @@ class WebhookClient(private val settings: SecureSettings) {
         }
     }
 
-    suspend fun testConnection(): Result {
+    suspend fun testConnection(deviceId: String): Result {
         val testEvent = NormalizedPaymentEvent(
             eventId = "test-${System.currentTimeMillis()}",
             provider = "test",
@@ -83,8 +98,8 @@ class WebhookClient(private val settings: SecureSettings) {
             transactionId = "TEST${System.currentTimeMillis()}",
             senderIdentifier = "01700000000",
             timestamp = java.time.Instant.now().toString(),
-            deviceId = "test-device",
-            fingerprint = "test-fingerprint",
+            deviceId = deviceId.ifBlank { "test-device" },
+            fingerprint = "test-fingerprint-${System.currentTimeMillis()}",
             rawSms = "TEST WEBHOOK PING"
         )
         return deliver(testEvent)
