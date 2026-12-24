@@ -7,11 +7,11 @@ Lightweight, security-hardened, open-source Android app + optional companion ser
 
 No account, no Play Store dependency — install the APK and point it at your server or website API.
 
-## Direct App Download (v2.0.0)
+## Direct App Download (v2.1.0)
 
-**[Download SMSPaymentForwarder-v2.0.0.apk](https://github.com/feehabcore/sms-to-sky-webhook/releases/download/v2.0.0/SMSPaymentForwarder-v2.0.0.apk)**
+**[Download SMSPaymentForwarder-v2.1.0.apk](https://github.com/yemnhsan/SMS-to-Webhook/releases/download/v2.1.0/SMSPaymentForwarder-v2.1.0.apk)**
 
-Release page: https://github.com/feehabcore/sms-to-sky-webhook/releases/tag/v2.0.0
+Release page: https://github.com/yemnhsan/SMS-to-Webhook/releases/tag/v2.1.0
 
 ---
 

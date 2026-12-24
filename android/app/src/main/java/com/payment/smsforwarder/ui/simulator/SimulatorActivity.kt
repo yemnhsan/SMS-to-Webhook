@@ -8,6 +8,7 @@ import com.payment.smsforwarder.GatewayApp
 import com.payment.smsforwarder.R
 import com.payment.smsforwarder.databinding.ActivitySimulatorBinding
 import com.payment.smsforwarder.processor.SmsIngress
+import com.payment.smsforwarder.util.SecurityGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -18,6 +19,8 @@ class SimulatorActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val app = application as GatewayApp
+        SecurityGuard.applyScreenSecurity(this, app.secureSettings.screenSecurityEnabled)
         binding = ActivitySimulatorBinding.inflate(layoutInflater)
         setContentView(binding.root)
 

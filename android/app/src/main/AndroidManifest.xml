@@ -43,11 +43,32 @@
             android:label="@string/title_event_history"
             android:parentActivityName=".ui.dashboard.DashboardActivity" />
 
-        <!-- Settings Activity -->
+        <!-- Settings Activity (legacy fallback) -->
         <activity
             android:name=".ui.settings.SettingsActivity"
             android:exported="false"
             android:label="@string/title_settings"
+            android:parentActivityName=".ui.dashboard.DashboardActivity" />
+
+        <!-- Dedicated Payment Webhook Settings -->
+        <activity
+            android:name=".ui.settings.PaymentSettingsActivity"
+            android:exported="false"
+            android:label="Payment Webhook Setup"
+            android:parentActivityName=".ui.dashboard.DashboardActivity" />
+
+        <!-- Dedicated Website Inbox Settings -->
+        <activity
+            android:name=".ui.settings.WebsiteSettingsActivity"
+            android:exported="false"
+            android:label="Website Inbox Setup"
+            android:parentActivityName=".ui.dashboard.DashboardActivity" />
+
+        <!-- Dedicated Security & App Settings -->
+        <activity
+            android:name=".ui.settings.SecuritySettingsActivity"
+            android:exported="false"
+            android:label="Security &amp; Backup"
             android:parentActivityName=".ui.dashboard.DashboardActivity" />
 
         <!-- SMS Test Simulator Activity -->

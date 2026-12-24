@@ -88,6 +88,7 @@ class GatewayForegroundService : Service() {
             activeSseCall = call
             try {
                 Log.i(TAG, "Connecting to Website Inbox SSE stream")
+                app.connectionState.markWebsiteConnecting()
                 backoffMs = 5_000L
                 app.inboxClient.readSseLoop(call) { submission ->
                     serviceScope.launch {
@@ -99,6 +100,7 @@ class GatewayForegroundService : Service() {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "SSE stream disconnected: ${e.message}")
+                app.connectionState.markWebsiteError(e.message ?: "Live stream disconnected")
             } finally {
                 activeSseCall = null
             }

@@ -3,6 +3,7 @@ package com.payment.smsforwarder.network
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.payment.smsforwarder.BuildConfig
+import com.payment.smsforwarder.data.model.ConnectionStateStore
 import com.payment.smsforwarder.data.model.NormalizedPaymentEvent
 import com.payment.smsforwarder.data.prefs.SecureSettings
 import com.payment.smsforwarder.util.AppConstants
@@ -16,7 +17,10 @@ import retrofit2.Retrofit
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-class WebhookClient(private val settings: SecureSettings) {
+class WebhookClient(
+    private val settings: SecureSettings,
+    private val connectionState: ConnectionStateStore? = null
+) {
 
     private val gson: Gson = GsonBuilder().serializeNulls().create()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -80,17 +84,23 @@ class WebhookClient(private val settings: SecureSettings) {
             val responseBody = response.body()?.string()
                 ?: response.errorBody()?.string()
             if (response.isSuccessful) {
+                connectionState?.markPaymentConnected(response.code())
                 Result.Success(response.code(), responseBody)
             } else {
                 val retryable = response.code() in 408..599 && response.code() != 422
-                Result.Failure(response.code(), "HTTP ${response.code()}: ${responseBody ?: "error"}", retryable)
+                val errMsg = "HTTP ${response.code()}: ${responseBody ?: "error"}"
+                connectionState?.markPaymentError(errMsg)
+                Result.Failure(response.code(), errMsg, retryable)
             }
         } catch (e: Exception) {
-            Result.Failure(null, e.message ?: "Network error", retryable = true)
+            val errMsg = e.message ?: "Network error"
+            connectionState?.markPaymentError(errMsg)
+            Result.Failure(null, errMsg, retryable = true)
         }
     }
 
     suspend fun testConnection(deviceId: String): Result {
+        connectionState?.markPaymentConnecting()
         val testEvent = NormalizedPaymentEvent(
             eventId = "test-${System.currentTimeMillis()}",
             provider = "test",

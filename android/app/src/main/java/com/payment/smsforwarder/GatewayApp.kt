@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import com.payment.smsforwarder.data.database.AppDatabase
+import com.payment.smsforwarder.data.model.ConnectionStateStore
 import com.payment.smsforwarder.data.prefs.SecureSettings
 import com.payment.smsforwarder.data.repository.FormSubmissionRepository
 import com.payment.smsforwarder.data.repository.PaymentEventRepository
@@ -25,6 +26,8 @@ class GatewayApp : Application() {
         private set
     lateinit var secureSettings: SecureSettings
         private set
+    lateinit var connectionState: ConnectionStateStore
+        private set
     lateinit var webhookClient: WebhookClient
         private set
     lateinit var inboxClient: InboxClient
@@ -37,12 +40,13 @@ class GatewayApp : Application() {
         instance = this
 
         secureSettings = SecureSettings(this)
+        connectionState = ConnectionStateStore(secureSettings)
         deviceId = DeviceIdProvider.getDeviceId(this)
         database = AppDatabase.getInstance(this)
         repository = PaymentEventRepository(database.paymentEventDao())
         inboxRepository = FormSubmissionRepository(database.formSubmissionDao())
-        webhookClient = WebhookClient(secureSettings)
-        inboxClient = InboxClient(secureSettings)
+        webhookClient = WebhookClient(secureSettings, connectionState)
+        inboxClient = InboxClient(secureSettings, connectionState)
 
         createNotificationChannels()
         DeliveryScheduler.ensurePeriodicRetry(this)

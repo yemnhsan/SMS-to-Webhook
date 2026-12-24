@@ -2,13 +2,20 @@
 <resources>
     <color name="primary">#0F172A</color>
     <color name="primary_variant">#1E293B</color>
-    <color name="accent">#0EA5E9</color>
-    <color name="accent_green">#10B981</color>
-    <color name="accent_amber">#F59E0B</color>
-    <color name="accent_red">#EF4444</color>
-    <color name="background">#F8FAFC</color>
+    <color name="accent">#0284C7</color>
+    <color name="accent_soft">#E0F2FE</color>
+    <color name="accent_green">#059669</color>
+    <color name="accent_green_soft">#D1FAE5</color>
+    <color name="accent_amber">#D97706</color>
+    <color name="accent_amber_soft">#FEF3C7</color>
+    <color name="accent_red">#DC2626</color>
+    <color name="accent_red_soft">#FEE2E2</color>
+    <color name="neutral_gray">#64748B</color>
+    <color name="neutral_gray_soft">#E2E8F0</color>
+    <color name="background">#F1F5F9</color>
     <color name="card_background">#FFFFFF</color>
     <color name="text_primary">#0F172A</color>
-    <color name="text_secondary">#64748B</color>
+    <color name="text_secondary">#475569</color>
+    <color name="text_muted">#94A3B8</color>
     <color name="border_color">#E2E8F0</color>
 </resources>

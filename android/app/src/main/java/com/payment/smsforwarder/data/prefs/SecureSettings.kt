@@ -40,15 +40,27 @@ class SecureSettings(context: Context) {
 
     var webhookUrl: String
         get() = prefs.getString(KEY_WEBHOOK_URL, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_WEBHOOK_URL, value.trim()).apply()
+        set(value) {
+            val trimmed = value.trim()
+            if (trimmed != webhookUrl) resetPaymentVerification()
+            prefs.edit().putString(KEY_WEBHOOK_URL, trimmed).apply()
+        }
 
     var apiToken: String
         get() = prefs.getString(KEY_API_TOKEN, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_API_TOKEN, value.trim()).apply()
+        set(value) {
+            val trimmed = value.trim()
+            if (trimmed != apiToken) resetPaymentVerification()
+            prefs.edit().putString(KEY_API_TOKEN, trimmed).apply()
+        }
 
     var hmacSecret: String
         get() = prefs.getString(KEY_HMAC_SECRET, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_HMAC_SECRET, value.trim()).apply()
+        set(value) {
+            val trimmed = value.trim()
+            if (trimmed != hmacSecret) resetPaymentVerification()
+            prefs.edit().putString(KEY_HMAC_SECRET, trimmed).apply()
+        }
 
     var deviceName: String
         get() = prefs.getString(KEY_DEVICE_NAME, "SMS Gateway") ?: "SMS Gateway"
@@ -102,13 +114,21 @@ class SecureSettings(context: Context) {
         get() = prefs.getBoolean(KEY_WEB_INBOX_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_WEB_INBOX_ENABLED, value).apply()
 
+    var webInboxSiteName: String
+        get() = prefs.getString(KEY_WEB_INBOX_SITE_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_WEB_INBOX_SITE_NAME, value.trim()).apply()
+
     /**
      * Endpoint where the phone fetches website form submissions (GET).
      * Works with the included server (/inbox/submissions) OR any custom website JSON API.
      */
     var webInboxUrl: String
         get() = prefs.getString(KEY_WEB_INBOX_URL, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_WEB_INBOX_URL, value.trim()).apply()
+        set(value) {
+            val trimmed = value.trim()
+            if (trimmed != webInboxUrl) resetWebsiteVerification()
+            prefs.edit().putString(KEY_WEB_INBOX_URL, trimmed).apply()
+        }
 
     /**
      * Optional SSE real-time stream URL. If blank and webInboxUrl ends with /inbox/submissions,
@@ -148,6 +168,38 @@ class SecureSettings(context: Context) {
     var webInboxLastSyncIso: String
         get() = prefs.getString(KEY_WEB_INBOX_LAST_SYNC, "") ?: ""
         set(value) = prefs.edit().putString(KEY_WEB_INBOX_LAST_SYNC, value.trim()).apply()
+
+    // ---- Real Connection Verification Metadata ----
+
+    var paymentLastVerifiedAtMs: Long
+        get() = prefs.getLong(KEY_PAYMENT_VERIFIED_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_PAYMENT_VERIFIED_AT, value).apply()
+
+    var paymentVerifiedUrl: String
+        get() = prefs.getString(KEY_PAYMENT_VERIFIED_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_PAYMENT_VERIFIED_URL, value).apply()
+
+    var webInboxLastVerifiedAtMs: Long
+        get() = prefs.getLong(KEY_WEB_INBOX_VERIFIED_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_WEB_INBOX_VERIFIED_AT, value).apply()
+
+    var webInboxVerifiedUrl: String
+        get() = prefs.getString(KEY_WEB_INBOX_VERIFIED_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_WEB_INBOX_VERIFIED_URL, value).apply()
+
+    fun resetPaymentVerification() {
+        prefs.edit()
+            .putLong(KEY_PAYMENT_VERIFIED_AT, 0L)
+            .putString(KEY_PAYMENT_VERIFIED_URL, "")
+            .apply()
+    }
+
+    fun resetWebsiteVerification() {
+        prefs.edit()
+            .putLong(KEY_WEB_INBOX_VERIFIED_AT, 0L)
+            .putString(KEY_WEB_INBOX_VERIFIED_URL, "")
+            .apply()
+    }
 
     fun isConfigured(): Boolean =
         webhookUrl.isNotBlank() && apiToken.isNotBlank() && hmacSecret.isNotBlank()
@@ -195,6 +247,7 @@ class SecureSettings(context: Context) {
             addProperty("forward_all_sms", forwardAllSms)
             addProperty("require_https", requireHttps)
             addProperty("web_inbox_enabled", webInboxEnabled)
+            addProperty("web_inbox_site_name", webInboxSiteName)
             addProperty("web_inbox_url", webInboxUrl)
             addProperty("web_inbox_stream_url", webInboxStreamUrl)
             addProperty("web_inbox_form_endpoint", webInboxFormEndpoint)
@@ -231,6 +284,7 @@ class SecureSettings(context: Context) {
         bool("forward_all_sms") { forwardAllSms = it }
         bool("require_https") { requireHttps = it }
         bool("web_inbox_enabled") { webInboxEnabled = it }
+        str("web_inbox_site_name") { webInboxSiteName = it }
         str("web_inbox_url") { webInboxUrl = it }
         str("web_inbox_stream_url") { webInboxStreamUrl = it }
         str("web_inbox_form_endpoint") { webInboxFormEndpoint = it }
@@ -257,6 +311,7 @@ class SecureSettings(context: Context) {
         private const val KEY_SCREEN_SECURITY = "screen_security_enabled"
         private const val KEY_NOTIFY_PAYMENT_FAILED = "notify_payment_failed"
         private const val KEY_WEB_INBOX_ENABLED = "web_inbox_enabled"
+        private const val KEY_WEB_INBOX_SITE_NAME = "web_inbox_site_name"
         private const val KEY_WEB_INBOX_URL = "web_inbox_url"
         private const val KEY_WEB_INBOX_STREAM_URL = "web_inbox_stream_url"
         private const val KEY_WEB_INBOX_FORM_ENDPOINT = "web_inbox_form_endpoint"
@@ -264,5 +319,9 @@ class SecureSettings(context: Context) {
         private const val KEY_WEB_INBOX_AUTH_TOKEN = "web_inbox_auth_token"
         private const val KEY_WEB_INBOX_NOTIFICATIONS = "web_inbox_notifications"
         private const val KEY_WEB_INBOX_LAST_SYNC = "web_inbox_last_sync"
+        private const val KEY_PAYMENT_VERIFIED_AT = "payment_verified_at_ms"
+        private const val KEY_PAYMENT_VERIFIED_URL = "payment_verified_url"
+        private const val KEY_WEB_INBOX_VERIFIED_AT = "web_inbox_verified_at_ms"
+        private const val KEY_WEB_INBOX_VERIFIED_URL = "web_inbox_verified_url"
     }
 }

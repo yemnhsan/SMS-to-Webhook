@@ -13,6 +13,7 @@
         android:layout_height="?attr/actionBarSize"
         android:background="@color/primary"
         app:navigationIcon="?attr/homeAsUpIndicator"
+        app:navigationIconTint="@android:color/white"
         app:title="@string/title_submission_detail"
         app:titleTextColor="@android:color/white"
         app:layout_constraintTop_toTopOf="parent"

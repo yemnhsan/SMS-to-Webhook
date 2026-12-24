@@ -6,6 +6,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.payment.smsforwarder.data.database.FormSubmissionEntity
+import com.payment.smsforwarder.data.model.ConnectionStateStore
 import com.payment.smsforwarder.data.prefs.SecureSettings
 import com.payment.smsforwarder.util.AppConstants
 import com.payment.smsforwarder.util.HmacSigner
@@ -32,7 +33,10 @@ import java.util.concurrent.TimeUnit
  *  2) ANY custom website backend JSON API (returning either a JSON array or an object
  *     with `submissions`, `data`, `items`, `messages`, or `entries`) using Bearer/API Key/None.
  */
-class InboxClient(private val settings: SecureSettings) {
+class InboxClient(
+    private val settings: SecureSettings,
+    private val connectionState: ConnectionStateStore? = null
+) {
 
     private val gson = Gson()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -88,19 +92,22 @@ class InboxClient(private val settings: SecureSettings) {
             }
 
             try {
+                connectionState?.markWebsiteConnecting()
                 httpClient.newCall(requestBuilder.build()).execute().use { response ->
                     val raw = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
-                        return@withContext FetchResult.Failure(
-                            "HTTP ${response.code}: ${raw.take(200).ifBlank { response.message }}",
-                            response.code
-                        )
+                        val err = "HTTP ${response.code}: ${raw.take(200).ifBlank { response.message }}"
+                        connectionState?.markWebsiteError(err)
+                        return@withContext FetchResult.Failure(err, response.code)
                     }
                     val (items, serverTime) = parseSubmissionsPayload(raw)
+                    connectionState?.markWebsiteConnected(isLiveStream = false)
                     FetchResult.Success(items, serverTime)
                 }
             } catch (e: Exception) {
-                FetchResult.Failure(e.message ?: "Network error")
+                val err = e.message ?: "Network error"
+                connectionState?.markWebsiteError(err)
+                FetchResult.Failure(err)
             }
         }
 
@@ -185,10 +192,16 @@ class InboxClient(private val settings: SecureSettings) {
 
     fun readSseLoop(
         call: Call,
+        onConnected: () -> Unit = {},
         onSubmission: (FormSubmissionEntity) -> Unit
     ) {
         call.execute().use { response ->
-            if (!response.isSuccessful) return
+            if (!response.isSuccessful) {
+                connectionState?.markWebsiteError("Stream HTTP ${response.code}")
+                return
+            }
+            connectionState?.markWebsiteConnected(isLiveStream = true, extraDetail = "Live stream connected")
+            onConnected()
             val body = response.body ?: return
             val reader = BufferedReader(InputStreamReader(body.byteStream()))
             var currentEvent = ""
