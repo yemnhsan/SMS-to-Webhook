@@ -20,8 +20,8 @@ android {
         applicationId = "com.payment.smsforwarder"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "2.2.1"
+        versionCode = 7
+        versionName = "2.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

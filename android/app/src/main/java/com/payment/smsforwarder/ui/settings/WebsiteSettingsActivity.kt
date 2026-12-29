@@ -10,6 +10,8 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.payment.smsforwarder.GatewayApp
 import com.payment.smsforwarder.R
+import com.payment.smsforwarder.data.model.WebsiteSlot
+import com.payment.smsforwarder.data.prefs.SecureSettings
 import com.payment.smsforwarder.databinding.ActivityWebsiteSettingsBinding
 import com.payment.smsforwarder.network.InboxClient
 import com.payment.smsforwarder.service.GatewayForegroundService
@@ -23,6 +25,7 @@ class WebsiteSettingsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityWebsiteSettingsBinding
     private lateinit var app: GatewayApp
+    private var selectedSlotIndex: Int = 0
     private var selectedAuthMode: String = AppConstants.AUTH_MODE_HMAC
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,11 +40,19 @@ class WebsiteSettingsActivity : AppCompatActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         binding.toolbar.setNavigationOnClickListener { finish() }
 
-        populate()
+        populateGlobalAndSlot(0)
 
         app.connectionState.websiteState.observe(this) { state ->
             ConnectionUiHelper.bindPill(binding.websiteStatusPill, state, "Connected")
             binding.websiteStatusDetail.text = ConnectionUiHelper.formatSubtitle(state)
+        }
+
+        binding.websiteSlotChips.setOnCheckedStateChangeListener { _, checkedIds ->
+            val nextSlot = if (checkedIds.firstOrNull() == R.id.chipSlot2) 1 else 0
+            if (nextSlot != selectedSlotIndex) {
+                selectedSlotIndex = nextSlot
+                populateSlot(selectedSlotIndex)
+            }
         }
 
         binding.authModeChips.setOnCheckedStateChangeListener { _, checkedIds ->
@@ -73,25 +84,38 @@ class WebsiteSettingsActivity : AppCompatActivity() {
         binding.btnCopySnippet.setOnClickListener { showSnippetDialog() }
         binding.btnSaveWebsite.setOnClickListener {
             if (saveInputs()) {
-                Toast.makeText(this, R.string.toast_settings_saved, Toast.LENGTH_SHORT).show()
+                updateSlotCounterAndChips()
+                Toast.makeText(
+                    this,
+                    "Saved Website ${selectedSlotIndex + 1} (${app.secureSettings.configuredWebsiteCount()}/${SecureSettings.MAX_WEBSITES})",
+                    Toast.LENGTH_SHORT
+                ).show()
                 finish()
             }
         }
+        binding.btnRemoveWebsite.setOnClickListener { confirmRemoveSlot() }
     }
 
-    private fun populate() {
+    private fun populateGlobalAndSlot(slotIndex: Int) {
         val s = app.secureSettings
+        selectedSlotIndex = slotIndex
         binding.switchWebInboxEnabled.isChecked = s.webInboxEnabled
         binding.switchWebInboxNotify.isChecked = s.webInboxNotificationsEnabled
-        binding.inputWebsiteName.setText(s.webInboxSiteName)
-        binding.inputWebInboxUrl.setText(s.webInboxUrl)
         binding.inputWebsiteApiToken.setText(s.apiToken)
         binding.inputWebsiteHmacSecret.setText(s.hmacSecret)
-        binding.inputWebInboxAuthToken.setText(s.webInboxAuthToken)
-        binding.inputWebInboxFormUrl.setText(s.webInboxFormEndpoint)
         binding.websiteDeviceIdInfo.text = getString(R.string.device_id_label, app.deviceId)
+        populateSlot(slotIndex)
+        updateSlotCounterAndChips()
+    }
 
-        selectedAuthMode = s.webInboxAuthMode.uppercase()
+    private fun populateSlot(slotIndex: Int) {
+        val slot = app.secureSettings.getWebsiteSlot(slotIndex)
+        binding.inputWebsiteName.setText(slot.siteName)
+        binding.inputWebInboxUrl.setText(slot.inboxUrl)
+        binding.inputWebInboxAuthToken.setText(slot.authToken)
+        binding.inputWebInboxFormUrl.setText(slot.formEndpoint)
+
+        selectedAuthMode = slot.authMode.uppercase()
         when (selectedAuthMode) {
             AppConstants.AUTH_MODE_BEARER -> binding.chipAuthBearer.isChecked = true
             AppConstants.AUTH_MODE_API_KEY -> binding.chipAuthApiKey.isChecked = true
@@ -99,6 +123,18 @@ class WebsiteSettingsActivity : AppCompatActivity() {
             else -> binding.chipAuthHmac.isChecked = true
         }
         updateAuthFieldsVisibility()
+        binding.btnRemoveWebsite.visibility = if (slot.isConfigured()) View.VISIBLE else View.GONE
+    }
+
+    private fun updateSlotCounterAndChips() {
+        val s = app.secureSettings
+        val count = s.configuredWebsiteCount()
+        binding.websiteSlotCounter.text = "$count/${SecureSettings.MAX_WEBSITES} Websites"
+
+        val slot1 = s.getWebsiteSlot(0)
+        val slot2 = s.getWebsiteSlot(1)
+        binding.chipSlot1.text = if (slot1.isConfigured()) "1 · ${slot1.displayName().take(16)}" else "Website 1 (Empty)"
+        binding.chipSlot2.text = if (slot2.isConfigured()) "2 · ${slot2.displayName().take(16)}" else "Website 2 (Empty)"
     }
 
     private fun updateAuthFieldsVisibility() {
@@ -124,9 +160,6 @@ class WebsiteSettingsActivity : AppCompatActivity() {
 
         s.webInboxEnabled = binding.switchWebInboxEnabled.isChecked
         s.webInboxNotificationsEnabled = binding.switchWebInboxNotify.isChecked
-        s.webInboxSiteName = binding.inputWebsiteName.text?.toString().orEmpty()
-        s.webInboxUrl = inboxUrl
-        s.webInboxAuthMode = selectedAuthMode
 
         if (selectedAuthMode == AppConstants.AUTH_MODE_HMAC) {
             val newApi = binding.inputWebsiteApiToken.text?.toString().orEmpty().trim()
@@ -136,11 +169,19 @@ class WebsiteSettingsActivity : AppCompatActivity() {
             }
             s.apiToken = newApi
             s.hmacSecret = newHmac
-        } else {
-            s.webInboxAuthToken = binding.inputWebInboxAuthToken.text?.toString().orEmpty()
         }
 
-        s.webInboxFormEndpoint = binding.inputWebInboxFormUrl.text?.toString().orEmpty()
+        val updatedSlot = WebsiteSlot(
+            slotIndex = selectedSlotIndex,
+            siteName = binding.inputWebsiteName.text?.toString().orEmpty(),
+            inboxUrl = inboxUrl,
+            formEndpoint = binding.inputWebInboxFormUrl.text?.toString().orEmpty(),
+            authMode = selectedAuthMode,
+            authToken = binding.inputWebInboxAuthToken.text?.toString().orEmpty()
+        )
+        s.saveWebsiteSlot(updatedSlot)
+        updateSlotCounterAndChips()
+        binding.btnRemoveWebsite.visibility = if (updatedSlot.isConfigured()) View.VISIBLE else View.GONE
 
         app.connectionState.refreshFromSettings()
         if (s.foregroundServiceEnabled && (s.isConfigured() || s.isWebInboxConfigured())) {
@@ -152,21 +193,46 @@ class WebsiteSettingsActivity : AppCompatActivity() {
         return true
     }
 
+    private fun confirmRemoveSlot() {
+        val slot = app.secureSettings.getWebsiteSlot(selectedSlotIndex)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Remove Website ${selectedSlotIndex + 1}?")
+            .setMessage("Disconnects ${slot.displayName()} from this slot (existing saved messages stay in your inbox).")
+            .setPositiveButton("Remove") { _, _ ->
+                app.secureSettings.clearWebsiteSlot(selectedSlotIndex)
+                app.connectionState.refreshFromSettings()
+                populateSlot(selectedSlotIndex)
+                updateSlotCounterAndChips()
+                Toast.makeText(
+                    this,
+                    "Removed (${app.secureSettings.configuredWebsiteCount()}/${SecureSettings.MAX_WEBSITES} Websites)",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun saveAndConnect() {
         if (!saveInputs()) return
+        val activeSlot = app.secureSettings.getWebsiteSlot(selectedSlotIndex)
+        if (!activeSlot.isConfigured()) {
+            Toast.makeText(this, "Enter a Website Inbox API URL first", Toast.LENGTH_SHORT).show()
+            return
+        }
         binding.btnTestWebsite.isEnabled = false
         lifecycleScope.launch {
-            val res = app.inboxClient.fetchSubmissions(app.deviceId, null)
+            val res = app.inboxClient.fetchSubmissionsForSlot(app.deviceId, activeSlot, null, updateGlobalState = true)
             binding.btnTestWebsite.isEnabled = true
             when (res) {
                 is InboxClient.FetchResult.Success -> {
                     val inserted = app.inboxRepository.insertNew(res.submissions)
                     if (!res.serverTimeIso.isNullOrBlank()) {
-                        app.secureSettings.webInboxLastSyncIso = res.serverTimeIso
+                        app.secureSettings.updateSlotLastSync(activeSlot.slotIndex, res.serverTimeIso)
                     }
                     Toast.makeText(
                         this@WebsiteSettingsActivity,
-                        "Connected! Synced ${res.submissions.size} submission(s) (${inserted.size} new)",
+                        "Connected to ${activeSlot.displayName()}! Synced ${res.submissions.size} submission(s) (${inserted.size} new)",
                         Toast.LENGTH_LONG
                     ).show()
                 }

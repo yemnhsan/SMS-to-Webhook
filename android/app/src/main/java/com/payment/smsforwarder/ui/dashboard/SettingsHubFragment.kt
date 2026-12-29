@@ -53,6 +53,9 @@ class SettingsHubFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         val app = requireActivity().application as GatewayApp
+        val siteCount = app.secureSettings.configuredWebsiteCount()
+        binding.hubWebsiteTitle.text =
+            "2. Website Form Inbox ($siteCount/${com.payment.smsforwarder.data.prefs.SecureSettings.MAX_WEBSITES})"
         val parts = mutableListOf<String>()
         parts += if (app.secureSettings.requireHttps) "HTTPS Strict" else "HTTP Allowed"
         parts += if (app.secureSettings.isHardwareEncrypted) "AES-256 Keystore" else "Local Prefs"

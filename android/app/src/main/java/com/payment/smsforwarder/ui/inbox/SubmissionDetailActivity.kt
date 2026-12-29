@@ -2,11 +2,17 @@ package com.payment.smsforwarder.ui.inbox
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.Toast
@@ -38,7 +44,8 @@ class SubmissionDetailActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         app = application as GatewayApp
-        SecurityGuard.applyScreenSecurity(this, app.secureSettings.screenSecurityEnabled)
+        // Allow screenshots on message detail screen so users can capture & save messages
+        SecurityGuard.applyScreenSecurity(this, false)
 
         binding = ActivitySubmissionDetailBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -68,6 +75,7 @@ class SubmissionDetailActivity : AppCompatActivity() {
             bindSubmission(item)
         }
 
+        binding.btnSaveScreenshot.setOnClickListener { saveScreenshotToGallery() }
         binding.btnReplyEmail.setOnClickListener { replyViaEmail() }
         binding.btnCallSender.setOnClickListener { callSender() }
         binding.btnToggleStar.setOnClickListener { toggleStar() }
@@ -285,6 +293,77 @@ class SubmissionDetailActivity : AppCompatActivity() {
                 this@SubmissionDetailActivity,
                 if (nextStatus == "ARCHIVED") "Archived" else "Moved back to inbox",
                 Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun saveScreenshotToGallery() {
+        val targetView = binding.screenshotCaptureArea
+        if (targetView.width <= 0 || targetView.height <= 0) {
+            Toast.makeText(this, "Message not ready yet, try again", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val bitmap = Bitmap.createBitmap(targetView.width, targetView.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        targetView.draw(canvas)
+
+        val safeSender = (current?.senderName ?: "message")
+            .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            .take(24)
+        val fileName = "msg_${safeSender}_${System.currentTimeMillis()}.png"
+
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val values = ContentValues().apply {
+                            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                            put(
+                                MediaStore.Images.Media.RELATIVE_PATH,
+                                Environment.DIRECTORY_PICTURES + "/PaymentWebGateway"
+                            )
+                            put(MediaStore.Images.Media.IS_PENDING, 1)
+                        }
+                        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                            ?: return@withContext false
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                        }
+                        values.clear()
+                        values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                        contentResolver.update(uri, values, null, null)
+                        true
+                    } else {
+                        @Suppress("DEPRECATION")
+                        val dir = File(
+                            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                            "PaymentWebGateway"
+                        ).apply { mkdirs() }
+                        val outFile = File(dir, fileName)
+                        outFile.outputStream().use { out ->
+                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                        }
+                        MediaScannerConnection.scanFile(
+                            this@SubmissionDetailActivity,
+                            arrayOf(outFile.absolutePath),
+                            arrayOf("image/png"),
+                            null
+                        )
+                        true
+                    }
+                } catch (_: Exception) {
+                    false
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+
+            Toast.makeText(
+                this@SubmissionDetailActivity,
+                if (saved) "Screenshot saved to Gallery (Pictures/PaymentWebGateway)" else "Could not save screenshot",
+                Toast.LENGTH_LONG
             ).show()
         }
     }

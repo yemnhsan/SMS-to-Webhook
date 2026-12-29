@@ -6,6 +6,7 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import com.payment.smsforwarder.data.model.WebsiteSlot
 import com.payment.smsforwarder.util.AppConstants
 
 class SecureSettings(context: Context) {
@@ -213,7 +214,101 @@ class SecureSettings(context: Context) {
         webhookUrl.isNotBlank() && apiToken.isNotBlank() && hmacSecret.isNotBlank()
 
     fun isWebInboxConfigured(): Boolean =
-        webInboxEnabled && webInboxUrl.isNotBlank()
+        webInboxEnabled && configuredWebsiteCount() > 0
+
+    // ---- Multi-Website Support (Maximum 2 Websites: Slot 0 & Slot 1) ----
+
+    fun getWebsiteSlot(slotIndex: Int): WebsiteSlot {
+        return if (slotIndex == 0) {
+            WebsiteSlot(
+                slotIndex = 0,
+                siteName = webInboxSiteName,
+                inboxUrl = webInboxUrl,
+                formEndpoint = webInboxFormEndpoint,
+                authMode = webInboxAuthMode,
+                authToken = webInboxAuthToken,
+                lastSyncIso = webInboxLastSyncIso
+            )
+        } else {
+            WebsiteSlot(
+                slotIndex = 1,
+                siteName = prefs.getString(KEY_WEB2_SITE_NAME, "") ?: "",
+                inboxUrl = prefs.getString(KEY_WEB2_INBOX_URL, "") ?: "",
+                formEndpoint = prefs.getString(KEY_WEB2_FORM_ENDPOINT, "") ?: "",
+                authMode = prefs.getString(KEY_WEB2_AUTH_MODE, AppConstants.AUTH_MODE_HMAC)
+                    ?: AppConstants.AUTH_MODE_HMAC,
+                authToken = prefs.getString(KEY_WEB2_AUTH_TOKEN, "") ?: "",
+                lastSyncIso = prefs.getString(KEY_WEB2_LAST_SYNC, "") ?: ""
+            )
+        }
+    }
+
+    fun saveWebsiteSlot(slot: WebsiteSlot) {
+        if (slot.slotIndex == 0) {
+            webInboxSiteName = slot.siteName
+            webInboxUrl = slot.inboxUrl
+            webInboxFormEndpoint = slot.formEndpoint
+            webInboxAuthMode = slot.authMode
+            webInboxAuthToken = slot.authToken
+            if (slot.lastSyncIso.isNotBlank()) webInboxLastSyncIso = slot.lastSyncIso
+        } else {
+            val prevUrl = prefs.getString(KEY_WEB2_INBOX_URL, "") ?: ""
+            val prevMode = prefs.getString(KEY_WEB2_AUTH_MODE, AppConstants.AUTH_MODE_HMAC) ?: AppConstants.AUTH_MODE_HMAC
+            val prevTok = prefs.getString(KEY_WEB2_AUTH_TOKEN, "") ?: ""
+            val trimmedUrl = slot.inboxUrl.trim()
+            val normMode = slot.authMode.trim().uppercase()
+            val trimmedTok = slot.authToken.trim()
+            if (trimmedUrl != prevUrl || normMode != prevMode || trimmedTok != prevTok) {
+                resetWebsiteVerification()
+            }
+            prefs.edit()
+                .putString(KEY_WEB2_SITE_NAME, slot.siteName.trim())
+                .putString(KEY_WEB2_INBOX_URL, trimmedUrl)
+                .putString(KEY_WEB2_FORM_ENDPOINT, slot.formEndpoint.trim())
+                .putString(KEY_WEB2_AUTH_MODE, normMode)
+                .putString(KEY_WEB2_AUTH_TOKEN, trimmedTok)
+                .apply()
+            if (slot.lastSyncIso.isNotBlank()) {
+                prefs.edit().putString(KEY_WEB2_LAST_SYNC, slot.lastSyncIso.trim()).apply()
+            }
+        }
+    }
+
+    fun updateSlotLastSync(slotIndex: Int, iso: String) {
+        if (slotIndex == 0) {
+            webInboxLastSyncIso = iso
+        } else {
+            prefs.edit().putString(KEY_WEB2_LAST_SYNC, iso.trim()).apply()
+        }
+    }
+
+    fun clearWebsiteSlot(slotIndex: Int) {
+        if (slotIndex == 0) {
+            webInboxSiteName = ""
+            webInboxUrl = ""
+            webInboxFormEndpoint = ""
+            webInboxAuthToken = ""
+            webInboxLastSyncIso = ""
+        } else {
+            prefs.edit()
+                .remove(KEY_WEB2_SITE_NAME)
+                .remove(KEY_WEB2_INBOX_URL)
+                .remove(KEY_WEB2_FORM_ENDPOINT)
+                .remove(KEY_WEB2_AUTH_MODE)
+                .remove(KEY_WEB2_AUTH_TOKEN)
+                .remove(KEY_WEB2_LAST_SYNC)
+                .apply()
+        }
+        resetWebsiteVerification()
+    }
+
+    fun configuredWebsites(): List<WebsiteSlot> =
+        (0 until MAX_WEBSITES).map { getWebsiteSlot(it) }.filter { it.isConfigured() }
+
+    fun configuredWebsiteCount(): Int = configuredWebsites().size
+
+    fun combinedWebsiteUrlsKey(): String =
+        configuredWebsites().joinToString("|") { "${it.slotIndex}:${it.inboxUrl}" }
 
     fun resolvedInboxStreamUrl(): String {
         if (webInboxStreamUrl.isNotBlank()) return webInboxStreamUrl
@@ -302,6 +397,7 @@ class SecureSettings(context: Context) {
     }
 
     companion object {
+        const val MAX_WEBSITES = 2
         private const val PREFS_NAME = "gateway_secure_prefs"
         private const val PREFS_NAME_FALLBACK = "gateway_prefs_fallback"
         private const val KEY_WEBHOOK_URL = "webhook_url"
@@ -331,5 +427,11 @@ class SecureSettings(context: Context) {
         private const val KEY_PAYMENT_VERIFIED_URL = "payment_verified_url"
         private const val KEY_WEB_INBOX_VERIFIED_AT = "web_inbox_verified_at_ms"
         private const val KEY_WEB_INBOX_VERIFIED_URL = "web_inbox_verified_url"
+        private const val KEY_WEB2_SITE_NAME = "web2_site_name"
+        private const val KEY_WEB2_INBOX_URL = "web2_inbox_url"
+        private const val KEY_WEB2_FORM_ENDPOINT = "web2_form_endpoint"
+        private const val KEY_WEB2_AUTH_MODE = "web2_auth_mode"
+        private const val KEY_WEB2_AUTH_TOKEN = "web2_auth_token"
+        private const val KEY_WEB2_LAST_SYNC = "web2_last_sync"
     }
 }

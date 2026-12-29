@@ -8,6 +8,7 @@ import com.google.gson.JsonParser
 import com.payment.smsforwarder.data.database.FormSubmissionEntity
 import com.payment.smsforwarder.data.model.AttachmentItem
 import com.payment.smsforwarder.data.model.ConnectionStateStore
+import com.payment.smsforwarder.data.model.WebsiteSlot
 import com.payment.smsforwarder.data.prefs.SecureSettings
 import com.payment.smsforwarder.util.AppConstants
 import com.payment.smsforwarder.util.HmacSigner
@@ -64,54 +65,112 @@ class InboxClient(
         data class Failure(val message: String, val httpCode: Int? = null) : FetchResult()
     }
 
+    /**
+     * Fetches submissions across ALL configured websites (max 2) into the same unified inbox.
+     */
     suspend fun fetchSubmissions(deviceId: String, sinceIso: String? = null): FetchResult =
         withContext(Dispatchers.IO) {
-            val baseUrl = settings.webInboxUrl
-            val urlError = SecurityGuard.validateEndpointUrl(baseUrl, settings.requireHttps)
-            if (urlError != null) {
-                return@withContext FetchResult.Failure(urlError)
+            val slots = settings.configuredWebsites()
+            if (slots.isEmpty()) {
+                return@withContext FetchResult.Failure("No websites configured (0/${SecureSettings.MAX_WEBSITES})")
             }
 
-            val parsedUrl = baseUrl.toHttpUrlOrNull()
-                ?: return@withContext FetchResult.Failure("Invalid Website Inbox URL")
+            connectionState?.markWebsiteConnecting()
+            val merged = mutableListOf<FormSubmissionEntity>()
+            var latestServerTime: String? = null
+            var anySuccess = false
+            var lastError = "Network error"
+            var lastCode: Int? = null
 
-            val finalUrl = if (!sinceIso.isNullOrBlank()) {
-                parsedUrl.newBuilder().addQueryParameter("since", sinceIso).build()
-            } else {
-                parsedUrl
-            }
-
-            val requestBuilder = Request.Builder().url(finalUrl).get()
-            val authError = applyAuthHeaders(
-                builder = requestBuilder,
-                method = "GET",
-                url = finalUrl.encodedPath + (finalUrl.encodedQuery?.let { "?$it" } ?: ""),
-                bodyJson = null,
-                deviceId = deviceId
-            )
-            if (authError != null) {
-                return@withContext FetchResult.Failure(authError)
-            }
-
-            try {
-                connectionState?.markWebsiteConnecting()
-                httpClient.newCall(requestBuilder.build()).execute().use { response ->
-                    val raw = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        val err = "HTTP ${response.code}: ${raw.take(200).ifBlank { response.message }}"
-                        connectionState?.markWebsiteError(err)
-                        return@withContext FetchResult.Failure(err, response.code)
+            for (slot in slots) {
+                val effectiveSince = sinceIso ?: slot.lastSyncIso.takeIf { it.isNotBlank() }
+                when (val res = fetchSubmissionsForSlot(deviceId, slot, effectiveSince, updateGlobalState = false)) {
+                    is FetchResult.Success -> {
+                        anySuccess = true
+                        merged.addAll(res.submissions)
+                        if (!res.serverTimeIso.isNullOrBlank()) {
+                            latestServerTime = res.serverTimeIso
+                            settings.updateSlotLastSync(slot.slotIndex, res.serverTimeIso)
+                        }
                     }
-                    val (items, serverTime) = parseSubmissionsPayload(raw)
-                    connectionState?.markWebsiteConnected(isLiveStream = false)
-                    FetchResult.Success(items, serverTime)
+                    is FetchResult.Failure -> {
+                        lastError = "${slot.displayName()}: ${res.message}"
+                        lastCode = res.httpCode
+                    }
                 }
-            } catch (e: Exception) {
-                val err = e.message ?: "Network error"
-                connectionState?.markWebsiteError(err)
-                FetchResult.Failure(err)
+            }
+
+            if (anySuccess) {
+                connectionState?.markWebsiteConnected(isLiveStream = false)
+                FetchResult.Success(merged, latestServerTime)
+            } else {
+                connectionState?.markWebsiteError(lastError)
+                FetchResult.Failure(lastError, lastCode)
             }
         }
+
+    suspend fun fetchSubmissionsForSlot(
+        deviceId: String,
+        slot: WebsiteSlot,
+        sinceIso: String? = null,
+        updateGlobalState: Boolean = true
+    ): FetchResult = withContext(Dispatchers.IO) {
+        val baseUrl = slot.inboxUrl
+        val urlError = SecurityGuard.validateEndpointUrl(baseUrl, settings.requireHttps)
+        if (urlError != null) {
+            return@withContext FetchResult.Failure(urlError)
+        }
+
+        val parsedUrl = baseUrl.toHttpUrlOrNull()
+            ?: return@withContext FetchResult.Failure("Invalid Website Inbox URL")
+
+        val finalUrl = if (!sinceIso.isNullOrBlank()) {
+            parsedUrl.newBuilder().addQueryParameter("since", sinceIso).build()
+        } else {
+            parsedUrl
+        }
+
+        val requestBuilder = Request.Builder().url(finalUrl).get()
+        val authError = applyAuthHeadersForSlot(
+            builder = requestBuilder,
+            method = "GET",
+            url = finalUrl.encodedPath + (finalUrl.encodedQuery?.let { "?$it" } ?: ""),
+            bodyJson = null,
+            deviceId = deviceId,
+            authMode = slot.authMode,
+            authToken = slot.authToken
+        )
+        if (authError != null) {
+            return@withContext FetchResult.Failure(authError)
+        }
+
+        try {
+            if (updateGlobalState) connectionState?.markWebsiteConnecting()
+            httpClient.newCall(requestBuilder.build()).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val err = "HTTP ${response.code}: ${raw.take(200).ifBlank { response.message }}"
+                    if (updateGlobalState) connectionState?.markWebsiteError(err)
+                    return@withContext FetchResult.Failure(err, response.code)
+                }
+                val (rawItems, serverTime) = parseSubmissionsPayload(raw)
+                val siteLabel = slot.displayName()
+                val tagged = rawItems.map { item ->
+                    if (item.sourceName.isBlank() || item.sourceName == "Website Form") {
+                        item.copy(sourceName = siteLabel)
+                    } else {
+                        item
+                    }
+                }
+                if (updateGlobalState) connectionState?.markWebsiteConnected(isLiveStream = false)
+                FetchResult.Success(tagged, serverTime)
+            }
+        } catch (e: Exception) {
+            val err = e.message ?: "Network error"
+            if (updateGlobalState) connectionState?.markWebsiteError(err)
+            FetchResult.Failure(err)
+        }
+    }
 
     suspend fun updateRemoteSubmission(
         deviceId: String,
@@ -235,11 +294,10 @@ class InboxClient(
     }
 
     /**
-     * Opens a blocking SSE stream (call on Dispatchers.IO). Returns the OkHttp Call so
-     * callers can cancel it cleanly when the service stops.
+     * Opens a blocking SSE stream for a specific website slot (call on Dispatchers.IO).
      */
-    fun createSseCall(deviceId: String): Call? {
-        val streamUrl = settings.resolvedInboxStreamUrl()
+    fun createSseCall(deviceId: String, slot: WebsiteSlot = settings.getWebsiteSlot(0)): Call? {
+        val streamUrl = slot.resolvedStreamUrl()
         if (streamUrl.isBlank()) return null
         if (SecurityGuard.validateEndpointUrl(streamUrl, settings.requireHttps) != null) return null
 
@@ -250,7 +308,7 @@ class InboxClient(
             .get()
 
         val pathAndQuery = parsed.encodedPath + (parsed.encodedQuery?.let { "?$it" } ?: "")
-        if (applyAuthHeaders(reqBuilder, "GET", pathAndQuery, null, deviceId) != null) {
+        if (applyAuthHeadersForSlot(reqBuilder, "GET", pathAndQuery, null, deviceId, slot.authMode, slot.authToken) != null) {
             return null
         }
 
@@ -302,8 +360,26 @@ class InboxClient(
         url: String,
         bodyJson: String?,
         deviceId: String
+    ): String? = applyAuthHeadersForSlot(
+        builder = builder,
+        method = method,
+        url = url,
+        bodyJson = bodyJson,
+        deviceId = deviceId,
+        authMode = settings.webInboxAuthMode,
+        authToken = settings.webInboxAuthToken
+    )
+
+    private fun applyAuthHeadersForSlot(
+        builder: Request.Builder,
+        method: String,
+        url: String,
+        bodyJson: String?,
+        deviceId: String,
+        authMode: String,
+        authToken: String
     ): String? {
-        return when (settings.webInboxAuthMode.uppercase()) {
+        return when (authMode.uppercase()) {
             AppConstants.AUTH_MODE_HMAC -> {
                 if (settings.apiToken.isBlank() || settings.hmacSecret.isBlank()) {
                     return "API token and HMAC secret are required for HMAC mode"
@@ -318,13 +394,13 @@ class InboxClient(
                 null
             }
             AppConstants.AUTH_MODE_BEARER -> {
-                val token = settings.webInboxAuthToken.ifBlank { settings.apiToken }
+                val token = authToken.ifBlank { settings.apiToken }
                 if (token.isBlank()) return "Bearer token is required"
                 builder.header("Authorization", "Bearer $token")
                 null
             }
             AppConstants.AUTH_MODE_API_KEY -> {
-                val token = settings.webInboxAuthToken.ifBlank { settings.apiToken }
+                val token = authToken.ifBlank { settings.apiToken }
                 if (token.isBlank()) return "API key is required"
                 builder.header("X-Api-Key", token)
                 null

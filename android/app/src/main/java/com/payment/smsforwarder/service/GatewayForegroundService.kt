@@ -12,6 +12,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.payment.smsforwarder.GatewayApp
 import com.payment.smsforwarder.R
+import com.payment.smsforwarder.data.model.WebsiteSlot
 import com.payment.smsforwarder.network.InboxClient
 import com.payment.smsforwarder.ui.dashboard.DashboardActivity
 import com.payment.smsforwarder.util.AppConstants
@@ -25,13 +26,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.Call
+import java.util.concurrent.CopyOnWriteArrayList
 
 class GatewayForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var sseJob: Job? = null
-    @Volatile
-    private var activeSseCall: Call? = null
+    private val listenerJobs = CopyOnWriteArrayList<Job>()
+    private val activeSseCalls = CopyOnWriteArrayList<Call>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -47,47 +48,57 @@ class GatewayForegroundService : Service() {
             startForeground(AppConstants.NOTIFICATION_ID_FOREGROUND, notification)
         }
 
-        restartInboxRealtimeListener()
+        restartInboxRealtimeListeners()
         return START_STICKY
     }
 
     override fun onDestroy() {
-        activeSseCall?.cancel()
-        sseJob?.cancel()
+        stopListeners()
         serviceScope.cancel()
         super.onDestroy()
     }
 
-    private fun restartInboxRealtimeListener() {
-        activeSseCall?.cancel()
-        sseJob?.cancel()
+    private fun stopListeners() {
+        activeSseCalls.forEach { it.cancel() }
+        activeSseCalls.clear()
+        listenerJobs.forEach { it.cancel() }
+        listenerJobs.clear()
+    }
+
+    private fun restartInboxRealtimeListeners() {
+        stopListeners()
 
         val app = application as GatewayApp
         if (!app.secureSettings.isWebInboxConfigured()) return
 
-        val streamUrl = app.secureSettings.resolvedInboxStreamUrl()
+        val slots = app.secureSettings.configuredWebsites()
+        // Deduplicate identical stream URLs so we don't open two SSE connections to the same server
+        val seenStreamUrls = mutableSetOf<String>()
 
-        sseJob = serviceScope.launch {
-            if (streamUrl.isNotBlank()) {
-                runSseLoop(app)
-            } else {
-                // Custom website API without SSE: poll gently every 45s while foreground service is active
-                runPollingLoop(app)
+        for (slot in slots) {
+            val streamUrl = slot.resolvedStreamUrl()
+            val job = serviceScope.launch {
+                if (streamUrl.isNotBlank() && seenStreamUrls.add(streamUrl)) {
+                    runSseLoop(app, slot)
+                } else if (streamUrl.isBlank()) {
+                    runPollingLoop(app, slot)
+                }
             }
+            listenerJobs.add(job)
         }
     }
 
-    private suspend fun runSseLoop(app: GatewayApp) {
+    private suspend fun runSseLoop(app: GatewayApp, slot: WebsiteSlot) {
         var backoffMs = 5_000L
         while (serviceScope.isActive && app.secureSettings.isWebInboxConfigured()) {
-            val call = app.inboxClient.createSseCall(app.deviceId)
+            val call = app.inboxClient.createSseCall(app.deviceId, slot)
             if (call == null) {
                 delay(30_000L)
                 continue
             }
-            activeSseCall = call
+            activeSseCalls.add(call)
             try {
-                Log.i(TAG, "Connecting to Website Inbox SSE stream")
+                Log.i(TAG, "Connecting SSE for ${slot.displayName()}")
                 app.connectionState.markWebsiteConnecting()
                 backoffMs = 5_000L
                 app.inboxClient.readSseLoop(call) { submission ->
@@ -99,10 +110,10 @@ class GatewayForegroundService : Service() {
                     }
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "SSE stream disconnected: ${e.message}")
+                Log.w(TAG, "SSE stream disconnected (${slot.displayName()}): ${e.message}")
                 app.connectionState.markWebsiteError(e.message ?: "Live stream disconnected")
             } finally {
-                activeSseCall = null
+                activeSseCalls.remove(call)
             }
             if (serviceScope.isActive) {
                 delay(backoffMs)
@@ -111,16 +122,16 @@ class GatewayForegroundService : Service() {
         }
     }
 
-    private suspend fun runPollingLoop(app: GatewayApp) {
-        Log.i(TAG, "Starting Website Inbox foreground polling loop (45s)")
+    private suspend fun runPollingLoop(app: GatewayApp, slot: WebsiteSlot) {
+        Log.i(TAG, "Starting polling loop (45s) for ${slot.displayName()}")
         while (serviceScope.isActive && app.secureSettings.isWebInboxConfigured()) {
             try {
-                val since = app.secureSettings.webInboxLastSyncIso.takeIf { it.isNotBlank() }
-                when (val res = app.inboxClient.fetchSubmissions(app.deviceId, since)) {
+                val since = slot.lastSyncIso.takeIf { it.isNotBlank() }
+                when (val res = app.inboxClient.fetchSubmissionsForSlot(app.deviceId, slot, since)) {
                     is InboxClient.FetchResult.Success -> {
                         val inserted = app.inboxRepository.insertNew(res.submissions)
                         if (!res.serverTimeIso.isNullOrBlank()) {
-                            app.secureSettings.webInboxLastSyncIso = res.serverTimeIso
+                            app.secureSettings.updateSlotLastSync(slot.slotIndex, res.serverTimeIso)
                         }
                         if (app.secureSettings.webInboxNotificationsEnabled) {
                             inserted.filter { !it.isRead }.take(5).forEach { sub ->
@@ -129,7 +140,7 @@ class GatewayForegroundService : Service() {
                         }
                     }
                     is InboxClient.FetchResult.Failure -> {
-                        Log.w(TAG, "Foreground inbox poll failed: ${res.message}")
+                        Log.w(TAG, "Foreground inbox poll failed (${slot.displayName()}): ${res.message}")
                     }
                 }
             } catch (e: Exception) {

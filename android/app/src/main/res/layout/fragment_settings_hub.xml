@@ -85,9 +85,10 @@
                 android:padding="16dp">
 
                 <TextView
+                    android:id="@+id/hubWebsiteTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="2. Website Form Inbox (Website → Phone)"
+                    android:text="2. Website Form Inbox (0/2)"
                     android:textColor="@color/text_primary"
                     android:textSize="15sp"
                     android:textStyle="bold" />

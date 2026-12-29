@@ -82,28 +82,29 @@ class ConnectionStateStore(private val settings: SecureSettings) {
     }
 
     private fun computeInitialWebsiteState(): EndpointConnectionState {
+        val count = settings.configuredWebsiteCount()
         if (!settings.webInboxEnabled) {
             return EndpointConnectionState(
                 phase = ConnectionPhase.PAUSED,
                 targetLabel = resolveWebsiteDisplayName(settings),
-                detail = "Website inbox is paused"
+                detail = "Website inbox is paused ($count/${SecureSettings.MAX_WEBSITES})"
             )
         }
-        if (settings.webInboxUrl.isBlank()) {
+        if (count == 0) {
             return EndpointConnectionState(
                 phase = ConnectionPhase.NOT_CONFIGURED,
-                targetLabel = "No website connected",
-                detail = "Add your website inbox URL to receive forms"
+                targetLabel = "No website connected (0/${SecureSettings.MAX_WEBSITES})",
+                detail = "Add up to ${SecureSettings.MAX_WEBSITES} websites to receive forms"
             )
         }
         val siteLabel = resolveWebsiteDisplayName(settings)
         val verifiedAt = settings.webInboxLastVerifiedAtMs
-        val verifiedTarget = settings.webInboxVerifiedUrl
-        return if (verifiedAt > 0L && verifiedTarget == settings.webInboxUrl) {
+        val verifiedKey = settings.webInboxVerifiedUrl
+        return if (verifiedAt > 0L && verifiedKey == settings.combinedWebsiteUrlsKey()) {
             EndpointConnectionState(
                 phase = ConnectionPhase.CONNECTED,
                 targetLabel = siteLabel,
-                detail = "Synced with website",
+                detail = "Synced ($count/${SecureSettings.MAX_WEBSITES} websites)",
                 verifiedAtMs = verifiedAt,
                 isLiveStream = false
             )
@@ -111,7 +112,7 @@ class ConnectionStateStore(private val settings: SecureSettings) {
             EndpointConnectionState(
                 phase = ConnectionPhase.UNVERIFIED,
                 targetLabel = siteLabel,
-                detail = "Saved — tap Sync / Test to connect"
+                detail = "Saved ($count/${SecureSettings.MAX_WEBSITES}) — tap Sync / Test to connect"
             )
         }
     }
@@ -172,7 +173,7 @@ class ConnectionStateStore(private val settings: SecureSettings) {
     fun markWebsiteConnected(isLiveStream: Boolean = false, extraDetail: String? = null) {
         val now = System.currentTimeMillis()
         settings.webInboxLastVerifiedAtMs = now
-        settings.webInboxVerifiedUrl = settings.webInboxUrl
+        settings.webInboxVerifiedUrl = settings.combinedWebsiteUrlsKey()
         val label = resolveWebsiteDisplayName(settings)
         val detail = extraDetail ?: if (isLiveStream) "Live stream active" else "Connected & synced"
         _websiteState.postValue(
@@ -216,21 +217,10 @@ class ConnectionStateStore(private val settings: SecureSettings) {
         }
 
         fun resolveWebsiteDisplayName(settings: SecureSettings): String {
-            val customName = settings.webInboxSiteName.trim()
-            if (customName.isNotEmpty()) {
-                return if (customName.startsWith("http://", ignoreCase = true) ||
-                    customName.startsWith("https://", ignoreCase = true)
-                ) {
-                    extractHost(customName)
-                } else {
-                    customName
-                }
-            }
-            val formHost = extractHost(settings.webInboxFormEndpoint)
-            if (formHost.isNotEmpty()) return formHost
-            val inboxHost = extractHost(settings.webInboxUrl)
-            if (inboxHost.isNotEmpty()) return inboxHost
-            return "No website connected"
+            val sites = settings.configuredWebsites()
+            if (sites.isEmpty()) return "No website connected (0/${SecureSettings.MAX_WEBSITES})"
+            val names = sites.joinToString(" + ") { it.displayName() }
+            return "$names (${sites.size}/${SecureSettings.MAX_WEBSITES})"
         }
     }
 }

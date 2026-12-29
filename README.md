@@ -7,11 +7,11 @@ Lightweight, security-hardened, open-source Android app + optional companion ser
 
 No account, no Play Store dependency — install the APK and point it at your server or website API.
 
-## Direct App Download (v2.2.1)
+## Direct App Download (v2.3.0)
 
-**[Download SMSPaymentForwarder-v2.2.1.apk](https://github.com/yemnhsan/SMS-to-Webhook/releases/download/v2.2.1/SMSPaymentForwarder-v2.2.1.apk)**
+**[Download SMSPaymentForwarder-v2.3.0.apk](https://github.com/yemnhsan/SMS-to-Webhook/releases/download/v2.3.0/SMSPaymentForwarder-v2.3.0.apk)**
 
-Release page: https://github.com/yemnhsan/SMS-to-Webhook/releases/tag/v2.2.1
+Release page: https://github.com/yemnhsan/SMS-to-Webhook/releases/tag/v2.3.0
 
 ---
 
