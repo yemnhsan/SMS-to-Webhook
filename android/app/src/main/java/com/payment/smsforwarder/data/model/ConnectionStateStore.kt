@@ -217,7 +217,15 @@ class ConnectionStateStore(private val settings: SecureSettings) {
 
         fun resolveWebsiteDisplayName(settings: SecureSettings): String {
             val customName = settings.webInboxSiteName.trim()
-            if (customName.isNotEmpty()) return customName
+            if (customName.isNotEmpty()) {
+                return if (customName.startsWith("http://", ignoreCase = true) ||
+                    customName.startsWith("https://", ignoreCase = true)
+                ) {
+                    extractHost(customName)
+                } else {
+                    customName
+                }
+            }
             val formHost = extractHost(settings.webInboxFormEndpoint)
             if (formHost.isNotEmpty()) return formHost
             val inboxHost = extractHost(settings.webInboxUrl)

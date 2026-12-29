@@ -152,14 +152,22 @@ class SecureSettings(context: Context) {
     var webInboxAuthMode: String
         get() = prefs.getString(KEY_WEB_INBOX_AUTH_MODE, AppConstants.AUTH_MODE_HMAC)
             ?: AppConstants.AUTH_MODE_HMAC
-        set(value) = prefs.edit().putString(KEY_WEB_INBOX_AUTH_MODE, value.trim().uppercase()).apply()
+        set(value) {
+            val normalized = value.trim().uppercase()
+            if (normalized != webInboxAuthMode) resetWebsiteVerification()
+            prefs.edit().putString(KEY_WEB_INBOX_AUTH_MODE, normalized).apply()
+        }
 
     /**
      * Optional token for BEARER or API_KEY mode when connecting directly to a custom website API.
      */
     var webInboxAuthToken: String
         get() = prefs.getString(KEY_WEB_INBOX_AUTH_TOKEN, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_WEB_INBOX_AUTH_TOKEN, value.trim()).apply()
+        set(value) {
+            val trimmed = value.trim()
+            if (trimmed != webInboxAuthToken) resetWebsiteVerification()
+            prefs.edit().putString(KEY_WEB_INBOX_AUTH_TOKEN, trimmed).apply()
+        }
 
     var webInboxNotificationsEnabled: Boolean
         get() = prefs.getBoolean(KEY_WEB_INBOX_NOTIFICATIONS, true)
