@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: sms-web-gateway-server
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATA_DIR
+        value: /data
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: TIMESTAMP_TOLERANCE_MS
+        value: "300000"

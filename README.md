@@ -93,6 +93,47 @@ shared/    # Shared TypeScript types & constants
 server/    # Optional self-hosted Node/Express webhook + website form inbox server
 ```
 
+## Deploy the Server to Render or Railway (Free / 1-Click)
+
+This repository includes a production `Dockerfile`, `render.yaml`, and `railway.json` so you get an HTTPS server URL (with picture & file uploads) in ~2 minutes.
+
+### Deploy on Render
+1. Go to [render.com](https://render.com) → **New +** → **Blueprint** (or **Web Service** → Docker) and connect `yemnhsan/SMS-to-Webhook`.
+2. Render auto-reads `render.yaml` and auto-generates a secure `ADMIN_TOKEN`.
+3. *(Optional for permanent storage across restarts)* Add a **Disk** mounted at `/data` (or set `DATA_DIR=./data` on the free tier).
+4. Once live, copy your HTTPS URL (e.g. `https://sms-web-gateway-server.onrender.com`).
+
+### Deploy on Railway
+1. Go to [railway.app](https://railway.app) → **New Project** → **Deploy from GitHub Repo** → select `yemnhsan/SMS-to-Webhook`.
+2. Railway auto-detects `railway.json` & `Dockerfile`.
+3. In **Variables**, add:
+   - `ADMIN_TOKEN` = `<any-long-random-secret>`
+   - `DATA_DIR` = `/data`
+4. *(Recommended)* Add a **Volume** mounted at `/data` so uploaded pictures and form submissions persist across redeploys.
+5. Generate a public domain in **Settings → Networking** (e.g. `https://your-app.up.railway.app`).
+
+### Connect Your Phone & Website (After Deploy)
+1. Register your phone's `device_id`, `api_token`, and `hmac_secret` (copied from the Android app's **Settings → Payment Webhook → Generate Keys → Copy for Website**):
+   ```bash
+   curl -X POST https://YOUR-SERVER-URL/admin/devices \
+     -H "Content-Type: application/json" \
+     -H "X-Admin-Token: YOUR_ADMIN_TOKEN" \
+     -d '{"device_id":"YOUR_DEVICE_ID","device_name":"My Phone","api_token":"YOUR_API_TOKEN","hmac_secret":"YOUR_HMAC_SECRET"}'
+   ```
+2. Create a website form channel:
+   ```bash
+   curl -X POST https://YOUR-SERVER-URL/admin/channels \
+     -H "Content-Type: application/json" \
+     -H "X-Admin-Token: YOUR_ADMIN_TOKEN" \
+     -d '{"name":"My Website Contact","website_url":"https://your-site.com","device_id":"YOUR_DEVICE_ID"}'
+   ```
+3. In the Android app:
+   - **Payment Webhook URL**: `https://YOUR-SERVER-URL/webhook/payments`
+   - **Website Inbox URL**: `https://YOUR-SERVER-URL/inbox/submissions` (Auth Mode: `HMAC`)
+   - **Public Form POST URL**: `https://YOUR-SERVER-URL/forms/submit/<channel_key>`
+
+---
+
 ## Build from Source
 
 ### Server

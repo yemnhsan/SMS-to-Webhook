@@ -25,6 +25,7 @@ const inboxHub = new InboxHub();
 const app = express();
 
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(securityHeaders);
 app.use(cors());
 app.use(
@@ -46,6 +47,22 @@ const apiLimiter = createRateLimiter({
   windowMs: 60_000,
   max: 120,
   keyPrefix: 'api'
+});
+
+app.get('/', (_req, res) => {
+  res.json({
+    success: true,
+    service: 'sms-to-sky-webhook',
+    status: 'running',
+    endpoints: {
+      health: '/health',
+      sms_webhook: 'POST /webhook/payments',
+      website_forms: 'POST /forms/submit/:channelKey',
+      phone_inbox: 'GET /inbox/submissions',
+      phone_stream: 'GET /inbox/stream'
+    },
+    time: new Date().toISOString()
+  });
 });
 
 app.get('/health', (_req, res) => {
