@@ -115,6 +115,15 @@ export interface FormChannelRecord {
   createdAt: string;
 }
 
+export interface FormAttachment {
+  id: string;
+  name: string;
+  mime_type: string;
+  size: number;
+  url: string;
+  storage_name?: string;
+}
+
 export interface FormSubmissionRecord {
   _id: string;
   channel_id: string;
@@ -127,6 +136,7 @@ export interface FormSubmissionRecord {
   subject?: string;
   message: string;
   fields: Record<string, string>;
+  attachments?: FormAttachment[];
   source_url?: string;
   ip_address?: string;
   user_agent?: string;

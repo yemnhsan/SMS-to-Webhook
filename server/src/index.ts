@@ -17,6 +17,7 @@ const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'change-me-admin-token';
 const DATA_DIR = path.resolve(process.cwd(), process.env.DATA_DIR || './data');
+const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const TIMESTAMP_TOLERANCE_MS = Number(process.env.TIMESTAMP_TOLERANCE_MS || 300000);
 
 const store = new JsonStore(DATA_DIR);
@@ -57,8 +58,8 @@ app.get('/health', (_req, res) => {
 });
 
 app.use('/webhook', apiLimiter, webhookRouter(store, TIMESTAMP_TOLERANCE_MS));
-app.use('/forms', formsRouter(store, inboxHub));
-app.use('/inbox', apiLimiter, inboxRouter(store, inboxHub, ADMIN_TOKEN, TIMESTAMP_TOLERANCE_MS));
+app.use('/forms', formsRouter(store, inboxHub, UPLOADS_DIR));
+app.use('/inbox', apiLimiter, inboxRouter(store, inboxHub, ADMIN_TOKEN, TIMESTAMP_TOLERANCE_MS, UPLOADS_DIR));
 app.use('/admin', apiLimiter, adminRouter(store, ADMIN_TOKEN));
 
 app.use((_req, res) => {

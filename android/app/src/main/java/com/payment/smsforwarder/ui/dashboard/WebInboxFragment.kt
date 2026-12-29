@@ -212,24 +212,26 @@ class WebInboxFragment : Fragment() {
         }
 
         val snippet = """
-            <!-- HTML Contact / Contract Form -->
-            <form action="$formEndpoint" method="POST">
+            <!-- HTML Contact / Contract Form (supports pictures & files!) -->
+            <form action="$formEndpoint" method="POST" enctype="multipart/form-data">
               <input name="form_name" type="hidden" value="Contact Form" />
               <input name="_gotcha" style="display:none" />
               <input name="name" placeholder="Your Name" required />
               <input name="email" type="email" placeholder="Email" required />
               <input name="phone" placeholder="Phone (optional)" />
-              <input name="budget" placeholder="Budget / Project Type" />
+              <input name="attachment" type="file" accept="image/*,.pdf,.doc,.docx" multiple />
               <textarea name="message" required></textarea>
               <button type="submit">Send</button>
             </form>
 
-            // Or JavaScript / React / Next.js fetch()
-            await fetch("$formEndpoint", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ form_name: "Contract Form", name, email, phone, budget, message })
-            });
+            // Or JavaScript / React FormData (for drag & drop pictures/files):
+            const fd = new FormData();
+            fd.append("form_name", "Contract Form");
+            fd.append("name", name);
+            fd.append("email", email);
+            fd.append("message", message);
+            if (file) fd.append("attachment", file);
+            await fetch("$formEndpoint", { method: "POST", body: fd });
         """.trimIndent()
 
         MaterialAlertDialogBuilder(requireContext())

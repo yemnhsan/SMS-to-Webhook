@@ -6,6 +6,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.payment.smsforwarder.data.database.FormSubmissionEntity
+import com.payment.smsforwarder.data.model.AttachmentItem
 import com.payment.smsforwarder.data.model.ConnectionStateStore
 import com.payment.smsforwarder.data.prefs.SecureSettings
 import com.payment.smsforwarder.util.AppConstants
@@ -20,6 +21,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
 import java.time.Instant
 import java.util.UUID
@@ -166,6 +168,71 @@ class InboxClient(
                 false
             }
         }
+
+    /**
+     * Resolves an attachment URL (absolute or server-relative like /inbox/attachments/att_123)
+     * and downloads it into cacheDir/attachments/ using the configured auth headers when
+     * targeting the connected inbox server.
+     */
+    suspend fun downloadAttachment(
+        deviceId: String,
+        attachment: AttachmentItem,
+        cacheDir: File
+    ): File? = withContext(Dispatchers.IO) {
+        val attachmentsDir = File(cacheDir, "attachments").apply { mkdirs() }
+        val safeName = attachment.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80)
+        val outFile = File(attachmentsDir, "${attachment.id.take(36)}_$safeName")
+        if (outFile.exists() && outFile.length() > 0L) {
+            return@withContext outFile
+        }
+
+        val resolvedUrl = resolveAttachmentUrl(attachment.url) ?: return@withContext null
+        if (SecurityGuard.validateEndpointUrl(resolvedUrl, settings.requireHttps) != null) {
+            return@withContext null
+        }
+
+        val parsed = resolvedUrl.toHttpUrlOrNull() ?: return@withContext null
+        val reqBuilder = Request.Builder().url(parsed).get()
+
+        // Apply device auth headers when requesting from the configured inbox host
+        val inboxHost = settings.webInboxUrl.toHttpUrlOrNull()?.host
+        if (inboxHost != null && parsed.host.equals(inboxHost, ignoreCase = true)) {
+            val pathAndQuery = parsed.encodedPath + (parsed.encodedQuery?.let { "?$it" } ?: "")
+            applyAuthHeaders(reqBuilder, "GET", pathAndQuery, null, deviceId)
+        }
+
+        try {
+            httpClient.newCall(reqBuilder.build()).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val body = response.body ?: return@withContext null
+                body.byteStream().use { input ->
+                    outFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                if (outFile.length() > 0L) outFile else null
+            }
+        } catch (_: Exception) {
+            outFile.delete()
+            null
+        }
+    }
+
+    private fun resolveAttachmentUrl(rawUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return trimmed
+        }
+        val base = settings.webInboxUrl.toHttpUrlOrNull() ?: return null
+        val portPart = if ((base.scheme == "https" && base.port == 443) ||
+            (base.scheme == "http" && base.port == 80)
+        ) "" else ":${base.port}"
+        val pathPart = if (trimmed.startsWith("/")) trimmed else "/$trimmed"
+        return "${base.scheme}://${base.host}$portPart$pathPart"
+    }
 
     /**
      * Opens a blocking SSE stream (call on Dispatchers.IO). Returns the OkHttp Call so
@@ -377,6 +444,8 @@ class InboxClient(
             System.currentTimeMillis()
         }
 
+        val attachments = extractAttachments(obj, fieldsMap)
+
         return FormSubmissionEntity(
             id = id,
             sourceName = sourceName,
@@ -387,6 +456,7 @@ class InboxClient(
             subject = subject,
             message = message,
             fieldsJson = gson.toJson(fieldsMap),
+            attachmentsJson = AttachmentItem.toJson(attachments),
             sourceUrl = obj.stringOrNull("source_url") ?: obj.stringOrNull("url"),
             status = obj.stringOrNull("status") ?: "NEW",
             isRead = obj.boolOrDefault("is_read", obj.boolOrDefault("isRead", false)),
@@ -396,6 +466,52 @@ class InboxClient(
             createdAtMs = createdMs,
             updatedAtMs = System.currentTimeMillis()
         )
+    }
+
+    private fun extractAttachments(
+        obj: JsonObject,
+        fieldsMap: Map<String, String>
+    ): List<AttachmentItem> {
+        val list = mutableListOf<AttachmentItem>()
+        val rawArr = obj.get("attachments") ?: obj.get("files")
+        if (rawArr != null && rawArr.isJsonArray) {
+            for (el in rawArr.asJsonArray) {
+                if (!el.isJsonObject) continue
+                val a = el.asJsonObject
+                val url = a.stringOrNull("url") ?: a.stringOrNull("download_url") ?: continue
+                val name = a.stringOrNull("name") ?: a.stringOrNull("filename") ?: "attachment"
+                val mime = a.stringOrNull("mime_type") ?: a.stringOrNull("mimeType")
+                    ?: a.stringOrNull("type") ?: "application/octet-stream"
+                val size = try {
+                    a.get("size")?.takeIf { it.isJsonPrimitive }?.asLong ?: 0L
+                } catch (_: Exception) {
+                    0L
+                }
+                val id = a.stringOrNull("id") ?: "att_${UUID.nameUUIDFromBytes(url.toByteArray())}"
+                list.add(AttachmentItem(id = id, name = name, mimeType = mime, size = size, url = url))
+            }
+        }
+        // Fallback: support single image_url / file_url / photo_url fields from custom websites
+        if (list.isEmpty()) {
+            val singleKeys = listOf("image_url", "photo_url", "file_url", "attachment_url")
+            for (k in singleKeys) {
+                val url = obj.stringOrNull(k) ?: fieldsMap[k]
+                if (!url.isNullOrBlank() && (url.startsWith("http") || url.startsWith("/"))) {
+                    val mime = if (k.contains("image") || k.contains("photo")) "image/jpeg" else "application/octet-stream"
+                    val name = url.substringAfterLast('/').substringBefore('?').ifBlank { "attachment" }
+                    list.add(
+                        AttachmentItem(
+                            id = "att_${UUID.nameUUIDFromBytes(url.toByteArray())}",
+                            name = name,
+                            mimeType = mime,
+                            size = 0L,
+                            url = url
+                        )
+                    )
+                }
+            }
+        }
+        return list
     }
 
     private fun JsonObject.stringOrNull(key: String): String? {

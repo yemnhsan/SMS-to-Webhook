@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { Router, Response } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { SUBMISSION_STATUS, SubmissionStatus } from '@smsforwarder/shared';
@@ -9,16 +11,18 @@ const VALID_STATUSES = new Set<string>(Object.values(SUBMISSION_STATUS));
 
 /**
  * Phone-facing Website Inbox API:
- *  - GET /inbox/submissions  (incremental sync with ?since=&limit=&status=)
- *  - GET /inbox/stream       (real-time SSE stream for instant phone notifications)
- *  - PATCH /inbox/submissions/:id (mark read/starred/status/notes)
- *  - DELETE /inbox/submissions/:id
+ *  - GET /inbox/submissions               (incremental sync with ?since=&limit=&status=)
+ *  - GET /inbox/stream                    (real-time SSE stream for instant phone notifications)
+ *  - GET /inbox/attachments/:attachmentId (authenticated private file/picture download)
+ *  - PATCH /inbox/submissions/:id         (mark read/starred/status/notes)
+ *  - DELETE /inbox/submissions/:id        (deletes submission + uploaded files)
  */
 export function inboxRouter(
   store: JsonStore,
   hub: InboxHub,
   adminToken: string,
-  toleranceMs: number
+  toleranceMs: number,
+  uploadsDir: string
 ): Router {
   const router = Router();
   const auth = createDeviceOrAdminAuth(store, adminToken, toleranceMs);
@@ -61,6 +65,54 @@ export function inboxRouter(
       unread_count: unreadCount,
       submissions: list.slice(0, limit)
     });
+  });
+
+  router.get('/attachments/:attachmentId', (req: AuthenticatedRequest, res: Response) => {
+    const attachmentId = String(req.params.attachmentId || '').trim();
+    if (!attachmentId) {
+      res.status(400).json({ success: false, message: 'Missing attachment id' });
+      return;
+    }
+
+    const deviceId = req.device?.device_id;
+    const allowedChannelIds = deviceId
+      ? new Set(
+          store.snapshot.formChannels
+            .filter((c) => !c.device_id || c.device_id === deviceId)
+            .map((c) => c._id)
+        )
+      : null;
+
+    let foundAttachment: { name: string; mime_type: string; storage_name?: string } | undefined;
+    for (const sub of store.snapshot.formSubmissions) {
+      if (allowedChannelIds && !allowedChannelIds.has(sub.channel_id)) continue;
+      const match = sub.attachments?.find((a) => a.id === attachmentId);
+      if (match) {
+        foundAttachment = match;
+        break;
+      }
+    }
+
+    if (!foundAttachment || !foundAttachment.storage_name) {
+      res.status(404).json({ success: false, message: 'Attachment not found' });
+      return;
+    }
+
+    const safeFileName = path.basename(foundAttachment.storage_name);
+    const fullPath = path.resolve(uploadsDir, safeFileName);
+    const resolvedRoot = path.resolve(uploadsDir);
+    if (!fullPath.startsWith(resolvedRoot) || !fs.existsSync(fullPath)) {
+      res.status(404).json({ success: false, message: 'Attachment file missing' });
+      return;
+    }
+
+    res.setHeader('Content-Type', foundAttachment.mime_type || 'application/octet-stream');
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${foundAttachment.name.replace(/"/g, '_')}"`
+    );
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(fullPath);
   });
 
   router.get('/stream', (req: AuthenticatedRequest, res: Response) => {
@@ -129,10 +181,25 @@ export function inboxRouter(
 
   router.delete('/submissions/:id', (req: AuthenticatedRequest, res: Response) => {
     const id = req.params.id;
-    const exists = store.snapshot.formSubmissions.some((s) => s._id === id);
-    if (!exists) {
+    const target = store.snapshot.formSubmissions.find((s) => s._id === id);
+    if (!target) {
       res.status(404).json({ success: false, message: 'Submission not found' });
       return;
+    }
+
+    // Delete any locally uploaded files associated with this submission
+    if (target.attachments) {
+      for (const att of target.attachments) {
+        if (!att.storage_name) continue;
+        try {
+          const full = path.resolve(uploadsDir, path.basename(att.storage_name));
+          if (full.startsWith(path.resolve(uploadsDir)) && fs.existsSync(full)) {
+            fs.unlinkSync(full);
+          }
+        } catch {
+          // ignore
+        }
+      }
     }
 
     store.update((draft) => {

@@ -11,6 +11,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.payment.smsforwarder.R
 import com.payment.smsforwarder.data.database.FormSubmissionEntity
+import com.payment.smsforwarder.data.model.AttachmentItem
 import com.payment.smsforwarder.ui.events.EventsActivity
 import com.payment.smsforwarder.ui.inbox.SubmissionDetailActivity
 
@@ -31,12 +32,21 @@ object InboxNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = "New Submission · ${submission.formName}"
+        val attachments = AttachmentItem.parseList(submission.attachmentsJson)
+        val attTag = when (attachments.size) {
+            0 -> ""
+            1 -> " · 📎 1 file"
+            else -> " · 📎 ${attachments.size} files"
+        }
+        val title = "New Submission · ${submission.formName}$attTag"
         val summary = "${submission.senderName}: ${submission.subject.ifBlank { submission.message }}".take(160)
         val expanded = buildString {
             appendLine("From: ${submission.senderName}")
             submission.senderEmail?.takeIf { it.isNotBlank() }?.let { appendLine("Email: $it") }
             submission.senderPhone?.takeIf { it.isNotBlank() }?.let { appendLine("Phone: $it") }
+            if (attachments.isNotEmpty()) {
+                appendLine("Attachments: ${attachments.joinToString(", ") { it.name }}")
+            }
             append(submission.message.take(350))
         }
 

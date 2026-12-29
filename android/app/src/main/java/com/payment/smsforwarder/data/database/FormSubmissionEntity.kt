@@ -34,6 +34,9 @@ data class FormSubmissionEntity(
     @ColumnInfo(name = "fields_json")
     val fieldsJson: String,
 
+    @ColumnInfo(name = "attachments_json", defaultValue = "'[]'")
+    val attachmentsJson: String = "[]",
+
     @ColumnInfo(name = "source_url")
     val sourceUrl: String?,
 

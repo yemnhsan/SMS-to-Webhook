@@ -8,6 +8,7 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.payment.smsforwarder.data.database.FormSubmissionEntity
+import com.payment.smsforwarder.data.model.AttachmentItem
 import com.payment.smsforwarder.databinding.ItemSubmissionBinding
 
 class SubmissionsAdapter(
@@ -35,7 +36,13 @@ class SubmissionsAdapter(
         b.senderName.text = item.senderName
         b.subjectText.text = item.subject
         b.messagePreview.text = item.message
-        b.contactMeta.text = listOfNotNull(item.senderEmail, item.senderPhone)
+        val attachments = AttachmentItem.parseList(item.attachmentsJson)
+        val attPrefix = when (attachments.size) {
+            0 -> null
+            1 -> "📎 ${attachments.first().name}"
+            else -> "📎 ${attachments.size} files"
+        }
+        b.contactMeta.text = listOfNotNull(attPrefix, item.senderEmail, item.senderPhone)
             .joinToString(" · ")
             .ifBlank { item.sourceUrl.orEmpty() }
 

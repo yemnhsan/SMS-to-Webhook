@@ -112,6 +112,17 @@
             </intent-filter>
         </receiver>
 
+        <!-- FileProvider for safely opening/sharing downloaded website attachments -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <!-- Optional Lightweight Foreground Service for aggressive OEM background killing prevention -->
         <service
             android:name=".service.GatewayForegroundService"
